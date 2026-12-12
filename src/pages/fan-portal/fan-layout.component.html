@@ -1,21 +1,26 @@
 
 <div class="h-screen flex flex-col text-fg-default overflow-hidden font-sans" style="background: var(--bg-canvas);">
 
-  <!-- Mobile Header -->
-  <header class="lg:hidden h-14 flex items-center justify-between px-4 shrink-0 z-30 backdrop-blur-glass" style="background: rgba(7,9,15,0.7); border-bottom: 1px solid var(--border-subtle);">
+  <!-- Mobile Header — quiet chrome -->
+  <header class="lg:hidden h-14 flex items-center justify-between px-4 shrink-0 z-30 backdrop-blur-glass" style="background: rgba(7,9,15,0.78); border-bottom: 1px solid var(--border-subtle);">
     <a routerLink="/fan/app/home" class="font-mono text-sm font-bold tracking-widest text-fg-strong">DPA<span style="color: var(--album-accent);">/</span>FAN</a>
-    <div class="flex items-center gap-3">
-      <a routerLink="/login" class="text-fg-muted hover:text-fg-strong p-1.5 transition-colors" title="Switch Portal" aria-label="Switch Portal">
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 16l4-4m0 0l-4-4m4 4H7"/><path d="M13 20H6a2 2 0 01-2-2V6a2 2 0 012-2h7"/></svg>
-      </a>
-      <button (click)="toggleCartOverlay()" class="text-fg-muted hover:text-fg-strong relative transition-colors p-1.5">
-        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" /></svg>
-        @if(cartService.itemCount() > 0) {
-          <span class="absolute -top-0.5 -right-0.5 h-4 w-4 rounded-full text-[10px] flex items-center justify-center font-mono font-bold" style="background: var(--album-accent); color: #fff;">{{ cartService.itemCount() }}</span>
-        }
+    <div class="flex items-center gap-2">
+      <button type="button"
+              (click)="openConnectionOptions()"
+              class="chip transition-colors"
+              [class.chip-success]="connectionService.connectionStatus() !== 'disconnected' && !connectionService.isSimulationMode()"
+              [class.chip-warning]="connectionService.isSimulationMode()"
+              [attr.aria-label]="'Device: ' + connectionChipLabel()">
+        <span class="h-1.5 w-1.5 rounded-full"
+              [class.animate-pulse]="connectionService.connectionStatus() !== 'disconnected'"
+              [style.background]="connectionService.connectionStatus() === 'disconnected' ? 'var(--fg-faint)' : connectionService.isSimulationMode() ? 'var(--warning)' : 'var(--success)'"></span>
+        <span class="max-w-[5.5rem] truncate">{{ connectionChipLabel() }}</span>
       </button>
-      <button (click)="sidebarOpen.set(true)" class="text-fg-muted hover:text-fg-strong p-1.5 transition-colors">
-        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <button type="button" (click)="toggleCartOverlay()" class="relative text-fg-muted hover:text-fg-strong transition-colors p-2 min-h-11 min-w-11 inline-flex items-center justify-center" aria-label="Cart">
+        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+        @if (cartService.itemCount() > 0) {
+          <span class="absolute top-1 right-1 h-4 w-4 rounded-full text-[10px] flex items-center justify-center font-mono font-bold" style="background: var(--album-accent); color: #fff;">{{ cartService.itemCount() }}</span>
+        }
       </button>
     </div>
   </header>
@@ -27,38 +32,38 @@
     <nav class="w-60 shrink-0 hidden lg:flex flex-col" style="background: var(--bg-base); border-right: 1px solid var(--border-subtle);">
       <div class="px-5 h-14 flex items-center justify-between border-b" style="border-color: var(--border-subtle);">
         <a routerLink="/fan/app/home" class="font-mono text-sm font-bold tracking-widest text-fg-strong">DPA<span style="color: var(--album-accent);">/</span>FAN</a>
-        <button (click)="toggleCartOverlay()" class="relative text-fg-muted hover:text-fg-strong transition-colors p-1">
+        <button type="button" (click)="toggleCartOverlay()" class="relative text-fg-muted hover:text-fg-strong transition-colors p-2 min-h-11 min-w-11 inline-flex items-center justify-center" aria-label="Cart">
           <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
-          @if(cartService.itemCount() > 0) {
-            <span class="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full text-[9px] flex items-center justify-center font-mono font-bold" style="background: var(--album-accent); color: #fff;">{{ cartService.itemCount() }}</span>
+          @if (cartService.itemCount() > 0) {
+            <span class="absolute top-1 right-1 h-3.5 w-3.5 rounded-full text-[9px] flex items-center justify-center font-mono font-bold" style="background: var(--album-accent); color: #fff;">{{ cartService.itemCount() }}</span>
           }
         </button>
       </div>
 
       <div class="p-3 flex-1 overflow-y-auto">
         <div class="space-y-0.5">
-          <a routerLink="/fan/app/home" routerLinkActive="bg-accent-soft text-accent" [routerLinkActiveOptions]="{ exact: true }" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
+          <a routerLink="/fan/app/home" routerLinkActive="bg-accent-soft text-accent" [routerLinkActiveOptions]="{ exact: true }" class="flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
             Home
           </a>
-          <a routerLink="/fan/app/capsules" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
+          <a routerLink="/fan/app/capsules" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-            DPA Capsules
+            Capsules
           </a>
-          <a routerLink="/fan/app/marketplace" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
-            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-            Marketplace
+          <a routerLink="/fan/app/marketplace" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+            Library
           </a>
-          <a routerLink="/fan/app/audio" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
+          <a routerLink="/fan/app/audio" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
             Audio
           </a>
-          <a routerLink="/fan/app/devices" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
+          <a routerLink="/fan/app/devices" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
-            My Devices
+            Device
           </a>
-          <a routerLink="/fan/app/settings" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
-            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          <a routerLink="/fan/app/settings" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9c.36.36.87.58 1.41.58H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
             Settings
           </a>
         </div>
@@ -79,91 +84,32 @@
         </div>
       </div>
 
-      <div class="p-3 border-t space-y-2.5" style="border-color: var(--border-subtle);">
-        <a routerLink="/login" class="w-full btn btn-soft btn-sm justify-center">
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 16l4-4m0 0l-4-4m4 4H7"/><path d="M13 20H6a2 2 0 01-2-2V6a2 2 0 012-2h7"/></svg>
-          <span>Switch Portal</span>
-        </a>
-
-        @if (connectionService.connectionStatus() !== 'disconnected') {
-          <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-md" style="background: rgba(255,255,255,0.025);">
-            @if (connectionService.connectionStatus() === 'wifi') {
-              <svg class="h-3.5 w-3.5 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" title="WiFi"><path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.858 15.355-5.858 21.213 0"/></svg>
-            }
-            @if (connectionService.connectionStatus() === 'bluetooth') {
-              <svg class="h-3.5 w-3.5 text-info" viewBox="0 0 24 24" fill="currentColor"><path d="M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z"/></svg>
-            }
-            @if (connectionService.connectionStatus() === 'usb' && !connectionService.isSimulationMode()) {
-              <svg class="h-3.5 w-3.5 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-            }
-            @if (batteryPercent() >= 0) {
-              <div class="flex items-center gap-1.5 ml-auto" [title]="'Battery: ' + batteryPercent() + '%'">
-                <div class="w-6 h-3 border rounded-sm relative" style="border-color: var(--border-default);">
-                  <div class="absolute inset-0.5 rounded-[1px] transition-all"
-                    [style.width.%]="batteryPercent()"
-                    [class.bg-success]="batteryPercent() > 50"
-                    [class.bg-warning]="batteryPercent() > 20 && batteryPercent() <= 50"
-                    [class.bg-danger]="batteryPercent() <= 20"
-                    style="background: var(--success);"></div>
-                  <div class="absolute -right-[3px] top-[2px] w-[2px] h-[4px] rounded-r-sm" style="background: var(--border-default);"></div>
-                </div>
-                <span class="text-[10px] font-mono text-fg-faint">{{ batteryPercent() }}%</span>
-              </div>
-            }
-          </div>
-        }
-
-        @if (connectionService.connectionStatus() === 'disconnected') {
-          <button (click)="openConnectionOptions()" class="w-full btn btn-soft btn-sm">
-            <span class="h-2 w-2 rounded-full bg-fg-faint"></span>
-            <span>Connect Device</span>
-          </button>
-        } @else {
-          <div class="px-3 py-2 rounded-md" style="background: var(--bg-elev); border: 1px solid var(--border-subtle);">
-            <div class="flex items-center gap-2">
-              <span class="h-1.5 w-1.5 rounded-full animate-pulse"
-                    [style.background]="connectionService.isSimulationMode() ? 'var(--warning)' : 'var(--success)'"></span>
-              <span class="text-[10px] font-mono uppercase tracking-widest font-semibold"
-                    [style.color]="connectionService.isSimulationMode() ? 'var(--warning)' : 'var(--success)'">
-                @if (connectionService.isSimulationMode()) { Simulator } @else { Live Device }
-              </span>
+      <div class="p-3 border-t space-y-2" style="border-color: var(--border-subtle);">
+        <button type="button"
+                (click)="openConnectionOptions()"
+                class="w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-left transition-colors hover:bg-white/[0.03]"
+                style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-subtle);">
+          <span class="h-1.5 w-1.5 rounded-full shrink-0"
+                [class.animate-pulse]="connectionService.connectionStatus() !== 'disconnected'"
+                [style.background]="connectionService.connectionStatus() === 'disconnected' ? 'var(--fg-faint)' : connectionService.isSimulationMode() ? 'var(--warning)' : 'var(--success)'"></span>
+          <div class="min-w-0 flex-1">
+            <div class="text-[10px] font-mono uppercase tracking-widest text-fg-faint">Device</div>
+            <div class="text-xs text-fg-default truncate">
+              @if (connectionService.connectionStatus() === 'disconnected') { Not connected }
+              @else if (connectionService.isSimulationMode()) { Simulator }
+              @else { {{ connectionService.deviceInfo()?.serial || connectionChipLabel() }} }
             </div>
-            <p class="text-[10px] text-fg-faint font-mono mt-1 truncate">{{ connectionService.deviceInfo()?.serial }}</p>
           </div>
-        }
+          @if (batteryPercent() >= 0) {
+            <span class="text-[10px] font-mono text-fg-faint shrink-0">{{ batteryPercent() }}%</span>
+          }
+        </button>
+        <a routerLink="/login" class="w-full btn btn-soft btn-sm justify-center">Switch Portal</a>
       </div>
     </nav>
 
-    <!-- Mobile Sidebar -->
-    @if (sidebarOpen()) {
-      <div class="lg:hidden fixed inset-0 z-40 anim-fade" (click)="sidebarOpen.set(false)" style="background: rgba(0,0,0,0.6); backdrop-filter: blur(8px);"></div>
-      <div class="lg:hidden fixed inset-y-0 left-0 w-64 z-50 flex flex-col anim-scale-in" style="background: var(--bg-base); border-right: 1px solid var(--border-subtle);">
-        <div class="px-5 h-14 flex items-center border-b" style="border-color: var(--border-subtle);">
-          <div class="font-mono text-sm font-bold tracking-widest text-fg-strong">DPA<span style="color: var(--album-accent);">/</span>FAN</div>
-        </div>
-        <div class="p-3 space-y-0.5">
-          <a (click)="sidebarOpen.set(false)" routerLink="/fan/app/home" routerLinkActive="bg-accent-soft text-accent" [routerLinkActiveOptions]="{ exact: true }" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default transition-colors">Home</a>
-          <a (click)="sidebarOpen.set(false)" routerLink="/fan/app/capsules" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default transition-colors">DPA Capsules</a>
-          <a (click)="sidebarOpen.set(false)" routerLink="/fan/app/marketplace" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default transition-colors">Marketplace</a>
-          <a (click)="sidebarOpen.set(false)" routerLink="/fan/app/audio" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default transition-colors">Audio</a>
-          <a (click)="sidebarOpen.set(false)" routerLink="/fan/app/devices" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default transition-colors">My Devices</a>
-          <a (click)="sidebarOpen.set(false)" routerLink="/fan/app/settings" routerLinkActive="bg-accent-soft text-accent" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-fg-muted hover:text-fg-default transition-colors">Settings</a>
-        </div>
-        <div class="mt-auto p-3 border-t" style="border-color: var(--border-subtle);">
-          <a (click)="sidebarOpen.set(false)" routerLink="/login" class="btn btn-soft btn-sm w-full mb-2">
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 16l4-4m0 0l-4-4m4 4H7"/><path d="M13 20H6a2 2 0 01-2-2V6a2 2 0 012-2h7"/></svg>
-            Switch Portal
-          </a>
-          <button (click)="logout()" class="btn btn-danger btn-sm w-full">
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-            Log Out
-          </button>
-        </div>
-      </div>
-    }
-
     <!-- Page Content -->
-    <main class="flex-1 overflow-y-auto relative" [class.pb-24]="!!playerService.currentTrack()">
+    <main class="flex-1 overflow-y-auto relative" [class]="mainPadBottom()">
       <div class="px-4 sm:px-6 lg:px-10 py-6 lg:py-8 max-w-7xl mx-auto">
         <app-device-runtime-banner />
         <router-outlet></router-outlet>
@@ -171,60 +117,134 @@
     </main>
   </div>
 
-  <!-- Global Player Bar -->
+  <!-- Global Player Bar — 3 zones: art+meta | transport+scrub | extras -->
   @if (playerService.currentTrack(); as track) {
-    <div class="shrink-0 z-20 backdrop-blur-glass" style="background: var(--glass-bg-strong); border-top: 1px solid var(--border-default);">
-      <div class="h-20 px-4 sm:px-6 flex items-center gap-4 max-w-7xl mx-auto">
-        <div class="flex items-center gap-3 w-44 sm:w-64">
-          <img [src]="track.coverUrl" class="h-12 w-12 rounded-md object-cover shadow-md shrink-0" (error)="handlePlayerArtworkError($event, track.coverUrl)">
+    <div class="fan-player-bar fixed lg:static left-0 right-0 z-40 shrink-0 backdrop-blur-glass"
+         style="background: var(--glass-bg-strong); border-top: 1px solid var(--border-default); bottom: 4rem;">
+      <div class="h-[4.5rem] lg:h-20 px-3 sm:px-6 flex items-center gap-3 max-w-7xl mx-auto relative">
+        <!-- Zone 1: art + meta -->
+        <div class="flex items-center gap-3 w-[38%] sm:w-56 lg:w-64 min-w-0">
+          <img [src]="track.coverUrl" class="h-11 w-11 lg:h-12 lg:w-12 rounded-md object-cover shadow-md shrink-0" (error)="handlePlayerArtworkError($event, track.coverUrl)" alt="">
           <div class="min-w-0">
             <div class="text-sm font-semibold text-fg-strong truncate">{{ track.title }}</div>
             <div class="text-xs text-fg-muted truncate">{{ track.artist }}</div>
           </div>
         </div>
 
+        <!-- Zone 2: transport + scrub -->
         <div class="flex-1 flex flex-col items-center justify-center min-w-0">
-          <div class="flex items-center gap-3">
-            <button (click)="playerService.prev()" class="text-fg-muted hover:text-fg-strong transition-colors p-1.5">
+          <div class="flex items-center gap-2 sm:gap-3">
+            <button type="button" (click)="playerService.prev()" class="text-fg-muted hover:text-fg-strong transition-colors p-2 min-h-11 min-w-11 inline-flex items-center justify-center" aria-label="Previous">
               <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path d="M8.445 14.832A1 1 0 0010 14v-2.798l5.445 3.63A1 1 0 0017 14V6a1 1 0 00-1.555-.832L10 8.798V6a1 1 0 00-1.555-.832l-6 4a1 1 0 000 1.664l6 4z"/></svg>
             </button>
-            <button (click)="playerService.togglePlay()" class="h-10 w-10 rounded-full flex items-center justify-center transition-all hover:scale-105 shadow-md" style="background: var(--fg-strong); color: var(--bg-canvas);">
+            <button type="button" (click)="playerService.togglePlay()" class="h-11 w-11 rounded-full flex items-center justify-center transition-all hover:scale-105 shadow-md" style="background: var(--fg-strong); color: var(--bg-canvas);" [attr.aria-label]="playerService.isPlaying() ? 'Pause' : 'Play'">
               @if (playerService.isPlaying()) {
                 <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
               } @else {
                 <svg class="h-4 w-4 ml-0.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
               }
             </button>
-            <button (click)="playerService.next()" class="text-fg-muted hover:text-fg-strong transition-colors p-1.5">
+            <button type="button" (click)="playerService.next()" class="text-fg-muted hover:text-fg-strong transition-colors p-2 min-h-11 min-w-11 inline-flex items-center justify-center" aria-label="Next">
               <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path d="M4.555 5.168A1 1 0 003 6v8a1 1 0 001.555.832L10 11.202V14a1 1 0 001.555.832l6-4a1 1 0 000-1.664l-6-4A1 1 0 0010 6v2.798l-5.445-3.63z"/></svg>
             </button>
           </div>
-          <div class="w-full max-w-lg flex items-center gap-2 mt-1.5">
-            <span class="text-[10px] text-fg-faint font-mono">{{ formatTime(playerService.currentTime()) }}</span>
-            <div class="flex-1 h-1 rounded-full overflow-hidden" style="background: var(--bg-elev);">
-              <div class="h-full rounded-full transition-all" [style.width.%]="playerService.progress()" style="background: var(--album-accent); box-shadow: 0 0 10px var(--album-accent-glow);"></div>
-            </div>
-            <span class="text-[10px] text-fg-faint font-mono">{{ formatTime(playerService.effectiveDuration()) }}</span>
+          <div class="w-full max-w-lg flex items-center gap-2 mt-1">
+            <span class="text-[10px] text-fg-faint font-mono w-8 text-right tabular-nums">{{ formatTime(playerService.currentTime()) }}</span>
+            <button type="button"
+                    class="flex-1 h-3 flex items-center cursor-pointer group"
+                    (click)="onSeekBarClick($event)"
+                    aria-label="Seek">
+              <div class="w-full h-1 rounded-full overflow-hidden group-hover:h-1.5 transition-all" style="background: var(--bg-elev);">
+                <div class="h-full rounded-full" [style.width.%]="playerService.progress()" style="background: var(--album-accent); box-shadow: 0 0 10px var(--album-accent-glow);"></div>
+              </div>
+            </button>
+            <span class="text-[10px] text-fg-faint font-mono w-8 tabular-nums">{{ formatTime(playerService.effectiveDuration()) }}</span>
           </div>
         </div>
 
-        <div class="w-44 sm:w-64 flex items-center justify-end gap-2">
-          <button (click)="togglePlaylistOverlay()" class="text-fg-muted hover:text-fg-strong transition-colors p-1.5" title="Queue">
+        <!-- Zone 3: extras -->
+        <div class="w-[22%] sm:w-48 lg:w-64 flex items-center justify-end gap-0.5 sm:gap-1">
+          <div class="hidden md:flex items-center gap-2 mr-1 min-w-[7rem]">
+            <svg class="h-3.5 w-3.5 text-fg-faint shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5zM19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07"/></svg>
+            <input type="range" min="0" max="100" [value]="playerService.volume()" (input)="onVolumeInput($event)"
+                   class="w-full h-1 accent-[var(--album-accent)] cursor-pointer" aria-label="Volume">
+          </div>
+          <button type="button" (click)="togglePlaylistOverlay()" class="hidden sm:inline-flex text-fg-muted hover:text-fg-strong transition-colors p-2 min-h-11 min-w-11 items-center justify-center" title="Queue" aria-label="Queue">
             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h7"/></svg>
           </button>
-          <button (click)="playerService.stop()" class="text-fg-muted hover:text-danger transition-colors p-1.5" title="Close">
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          <button type="button" (click)="togglePlayerMore()" class="sm:hidden text-fg-muted hover:text-fg-strong transition-colors p-2 min-h-11 min-w-11 inline-flex items-center justify-center" aria-label="More player controls">
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+          </button>
+          <button type="button" (click)="playerService.stop()" class="hidden sm:inline-flex text-fg-muted hover:text-danger transition-colors p-2 min-h-11 min-w-11 items-center justify-center" title="Stop" aria-label="Stop">
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
+
+        @if (playerMoreOpen()) {
+          <div class="absolute right-3 bottom-[calc(100%+0.5rem)] surface p-2 shadow-lg z-50 min-w-[10rem] anim-scale-in sm:hidden">
+            <button type="button" (click)="togglePlaylistOverlay(); playerMoreOpen.set(false)" class="w-full text-left px-3 py-2.5 text-sm text-fg-default hover:bg-white/[0.04] rounded-md">Queue</button>
+            <button type="button" (click)="playerService.volumeDown()" class="w-full text-left px-3 py-2.5 text-sm text-fg-default hover:bg-white/[0.04] rounded-md">Volume −</button>
+            <button type="button" (click)="playerService.volumeUp()" class="w-full text-left px-3 py-2.5 text-sm text-fg-default hover:bg-white/[0.04] rounded-md">Volume +</button>
+            <button type="button" (click)="playerService.stop(); playerMoreOpen.set(false)" class="w-full text-left px-3 py-2.5 text-sm hover:bg-white/[0.04] rounded-md" style="color: var(--danger);">Stop</button>
+          </div>
+        }
       </div>
     </div>
   }
+
+  <!-- Mobile bottom tab bar (thumb zone) -->
+  <nav class="lg:hidden fixed bottom-0 inset-x-0 z-50 h-16 flex items-stretch backdrop-blur-glass"
+       style="background: rgba(7,9,15,0.92); border-top: 1px solid var(--border-subtle); padding-bottom: env(safe-area-inset-bottom, 0);">
+    <a routerLink="/fan/app/home" routerLinkActive="text-accent" [routerLinkActiveOptions]="{ exact: true }"
+       class="flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-fg-muted min-h-[44px]">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
+      Home
+    </a>
+    <a routerLink="/fan/app/capsules" routerLinkActive="text-accent"
+       class="flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-fg-muted min-h-[44px]">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+      Capsules
+    </a>
+    <a routerLink="/fan/app/marketplace" routerLinkActive="text-accent"
+       class="flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-fg-muted min-h-[44px]">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+      Library
+    </a>
+    <a routerLink="/fan/app/devices" routerLinkActive="text-accent"
+       class="flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-fg-muted min-h-[44px]">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+      Device
+    </a>
+    <button type="button" (click)="toggleMore()"
+            class="flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-fg-muted min-h-[44px]"
+            [class.text-accent]="moreOpen()">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+      More
+    </button>
+  </nav>
 </div>
+
+<!-- More sheet (mobile) -->
+@if (moreOpen()) {
+  <div class="lg:hidden fixed inset-0 z-[60] anim-fade" (click)="moreOpen.set(false)" style="background: rgba(0,0,0,0.72); backdrop-filter: blur(10px);">
+    <div class="absolute left-0 right-0 bottom-0 surface rounded-t-2xl p-4 pb-8 anim-fade-up" (click)="$event.stopPropagation()" style="box-shadow: var(--shadow-2xl);">
+      <div class="mx-auto mb-4 h-1 w-10 rounded-full" style="background: var(--border-default);"></div>
+      <div class="eyebrow px-1">More</div>
+      <div class="mt-3 space-y-1">
+        <a routerLink="/fan/app/audio" (click)="moreOpen.set(false)" class="flex items-center gap-3 px-3 py-3 rounded-lg text-sm text-fg-strong hover:bg-white/[0.04]">Audio Settings</a>
+        <a routerLink="/fan/app/settings" (click)="moreOpen.set(false)" class="flex items-center gap-3 px-3 py-3 rounded-lg text-sm text-fg-strong hover:bg-white/[0.04]">Account Settings</a>
+        <button type="button" (click)="toggleCartOverlay()" class="w-full text-left flex items-center gap-3 px-3 py-3 rounded-lg text-sm text-fg-strong hover:bg-white/[0.04]">Cart ({{ cartService.itemCount() }})</button>
+        <button type="button" (click)="openConnectionOptions(); moreOpen.set(false)" class="w-full text-left flex items-center gap-3 px-3 py-3 rounded-lg text-sm text-fg-strong hover:bg-white/[0.04]">Device Connection</button>
+        <a routerLink="/login" (click)="moreOpen.set(false)" class="flex items-center gap-3 px-3 py-3 rounded-lg text-sm text-fg-muted hover:bg-white/[0.04]">Switch Portal</a>
+      </div>
+    </div>
+  </div>
+}
 
 <!-- Playlist Overlay -->
 @if (playlistOverlayVisible()) {
-  <div class="fixed inset-0 z-50 anim-fade" (click)="togglePlaylistOverlay()" style="background: rgba(0,0,0,0.78); backdrop-filter: blur(12px);">
-    <div class="absolute right-0 top-0 bottom-20 w-full max-w-sm shadow-xl overflow-y-auto anim-scale-in" (click)="$event.stopPropagation()" style="background: var(--bg-overlay); border-left: 1px solid var(--border-default);">
+  <div class="fixed inset-0 z-[70] anim-fade" (click)="togglePlaylistOverlay()" style="background: rgba(0,0,0,0.78); backdrop-filter: blur(12px);">
+    <div class="absolute right-0 top-0 bottom-16 lg:bottom-20 w-full max-w-sm shadow-xl overflow-y-auto anim-scale-in" (click)="$event.stopPropagation()" style="background: var(--bg-overlay); border-left: 1px solid var(--border-default);">
       <div class="px-6 py-5 border-b" style="border-color: var(--border-subtle);">
         <h3 class="font-display text-lg font-semibold text-fg-strong">Up Next</h3>
       </div>
@@ -233,7 +253,7 @@
           <div (click)="selectTrack(qTrack)"
                class="group flex items-center gap-3 p-2 rounded-md cursor-pointer hover:bg-white/[0.04] transition-colors"
                [class.bg-accent-soft]="qTrack.id === playerService.currentTrack()?.id">
-            <img [src]="qTrack.coverUrl" class="w-10 h-10 rounded-md object-cover shrink-0" (error)="handlePlayerArtworkError($event, qTrack.coverUrl)">
+            <img [src]="qTrack.coverUrl" class="w-10 h-10 rounded-md object-cover shrink-0" (error)="handlePlayerArtworkError($event, qTrack.coverUrl)" alt="">
             <div class="min-w-0 flex-1">
               <div class="text-sm font-medium truncate" [class.text-accent]="qTrack.id === playerService.currentTrack()?.id" [class.text-fg-strong]="qTrack.id !== playerService.currentTrack()?.id">
                 {{ qTrack.title }}
@@ -249,21 +269,21 @@
 
 <!-- Cart Overlay -->
 @if (cartOverlayVisible()) {
-  <div class="fixed inset-0 z-50 anim-fade" (click)="toggleCartOverlay()" style="background: rgba(0,0,0,0.78); backdrop-filter: blur(12px);">
-    <div class="absolute right-0 top-0 bottom-20 w-full max-w-sm shadow-xl flex flex-col anim-scale-in" (click)="$event.stopPropagation()" style="background: var(--bg-overlay); border-left: 1px solid var(--border-default);">
+  <div class="fixed inset-0 z-[70] anim-fade" (click)="toggleCartOverlay()" style="background: rgba(0,0,0,0.78); backdrop-filter: blur(12px);">
+    <div class="absolute right-0 top-0 bottom-16 lg:bottom-20 w-full max-w-sm shadow-xl flex flex-col anim-scale-in" (click)="$event.stopPropagation()" style="background: var(--bg-overlay); border-left: 1px solid var(--border-default);">
       <div class="px-6 py-5 border-b" style="border-color: var(--border-subtle);">
         <h3 class="font-display text-lg font-semibold text-fg-strong">Your Cart</h3>
       </div>
       <div class="flex-1 px-6 py-4 overflow-y-auto space-y-3">
-        @for(item of cartService.items(); track item.id) {
+        @for (item of cartService.items(); track item.id) {
           <div class="flex items-center gap-3 surface p-2.5">
-            <img [src]="item.artworkUrl" class="w-10 h-10 rounded-md object-cover shrink-0" (error)="handlePlayerArtworkError($event, item.artworkUrl)">
+            <img [src]="item.artworkUrl" class="w-10 h-10 rounded-md object-cover shrink-0" (error)="handlePlayerArtworkError($event, item.artworkUrl)" alt="">
             <div class="flex-1 min-w-0">
               <div class="text-sm font-medium text-fg-strong truncate">{{ item.albumTitle }}</div>
               <div class="text-xs text-fg-faint font-mono">{{ item.deviceId }}</div>
             </div>
             <div class="text-sm font-mono text-fg-default">{{ item.priceUsd | currency }}</div>
-            <button (click)="cartService.removeItem(item.id)" class="text-fg-faint hover:text-danger transition-colors p-1">
+            <button type="button" (click)="cartService.removeItem(item.id)" class="text-fg-faint hover:text-danger transition-colors p-2 min-h-11 min-w-11 inline-flex items-center justify-center" aria-label="Remove">
               <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
             </button>
           </div>

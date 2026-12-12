@@ -12,7 +12,13 @@ import { DEFAULT_COVER_DATA_URL } from '../../default-cover';
   selector: 'app-fan-layout',
   standalone: true,
   imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive, DeviceRuntimeBannerComponent],
-  templateUrl: './fan-layout.component.html'
+  templateUrl: './fan-layout.component.html',
+  styles: [`
+    .fan-player-bar { bottom: 4rem; }
+    @media (min-width: 1024px) {
+      .fan-player-bar { bottom: auto; }
+    }
+  `],
 })
 export class FanLayoutComponent {
   playerService = inject(PlayerService);
@@ -20,10 +26,12 @@ export class FanLayoutComponent {
   cartService = inject(CartService);
   private router = inject(Router);
   defaultCover = DEFAULT_COVER_DATA_URL;
-  
+
   sidebarOpen = signal(false);
+  moreOpen = signal(false);
   playlistOverlayVisible = signal(false);
   cartOverlayVisible = signal(false);
+  playerMoreOpen = signal(false);
 
   // Battery percentage from device WiFi or BLE status (-1 = unknown)
   batteryPercent = computed(() => {
@@ -39,12 +47,35 @@ export class FanLayoutComponent {
     return -1;
   });
 
+  connectionChipLabel = computed(() => {
+    if (this.connectionService.connectionStatus() === 'disconnected') return 'Connect';
+    if (this.connectionService.isSimulationMode()) return 'Sim';
+    return this.connectionService.connectionTransportLabel();
+  });
+
+  mainPadBottom = computed(() => {
+    const playing = !!this.playerService.currentTrack();
+    // mobile bottom nav (~64) + optional player (~72)
+    if (playing) return 'pb-36 lg:pb-24';
+    return 'pb-20 lg:pb-0';
+  });
+
   togglePlaylistOverlay() {
     this.playlistOverlayVisible.update(v => !v);
+    this.playerMoreOpen.set(false);
   }
 
   toggleCartOverlay() {
     this.cartOverlayVisible.update(v => !v);
+    this.moreOpen.set(false);
+  }
+
+  toggleMore() {
+    this.moreOpen.update(v => !v);
+  }
+
+  togglePlayerMore() {
+    this.playerMoreOpen.update(v => !v);
   }
 
   selectTrack(track: PlayerTrack) {
@@ -63,6 +94,20 @@ export class FanLayoutComponent {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${m}:${s.toString().padStart(2, '0')}`;
+  }
+
+  onSeekBarClick(event: MouseEvent) {
+    const el = event.currentTarget as HTMLElement | null;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = ((event.clientX - rect.left) / rect.width) * 100;
+    void this.playerService.seekToPercent(pct);
+  }
+
+  onVolumeInput(event: Event) {
+    const value = Number((event.target as HTMLInputElement).value);
+    if (Number.isFinite(value)) void this.playerService.setVolume(value);
   }
 
   handleAlbumArtworkError(event: Event, artworkUrl?: string) {

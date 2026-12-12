@@ -293,6 +293,21 @@ export class PlayerService {
     }
   }
 
+  /** Seek to a progress percentage (0–100). Updates local UI immediately; syncs to device when WiFi/USB helper is live. */
+  async seekToPercent(percent: number) {
+    const duration = this.effectiveDuration();
+    if (duration <= 0) return;
+    const clamped = Math.max(0, Math.min(100, percent));
+    const seconds = Math.floor((clamped / 100) * duration);
+    this.currentTime.set(seconds);
+    this.progress.set(clamped);
+
+    const conn = this.deviceService.connectionStatus();
+    if (this.canUseDeviceHttpControls(conn)) {
+      await this.deviceService.wifi.seekTo(seconds * 1000);
+    }
+  }
+
   startWifiPolling() {
     this.stopWifiPolling();
     this.wifiPollTimer = setInterval(async () => {

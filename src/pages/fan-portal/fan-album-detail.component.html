@@ -55,12 +55,12 @@
                 <span class="text-fg-dim">·</span>
                 <span class="text-fg-muted font-mono">{{ formatDuration(totalDuration()) }}</span>
               </div>
-              <div class="mt-7 flex flex-wrap gap-2.5">
+              <div class="mt-7 flex flex-wrap items-center gap-2.5">
                 <button (click)="playAlbum()" class="btn btn-accent btn-lg" style="--accent: var(--album-accent); --accent-glow: var(--album-accent-glow);">
                   <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
                   Play Album
                 </button>
-                <button class="btn btn-ghost btn-lg">
+                <button type="button" class="text-sm text-fg-muted hover:text-fg-strong transition-colors px-2 py-2 inline-flex items-center gap-1.5">
                   <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
                   Shuffle
                 </button>
@@ -70,7 +70,33 @@
         </div>
       </header>
 
-      <!-- Ingest summary panel -->
+      <!-- Sticky section tabs under hero -->
+      <div class="sticky top-0 z-20 -mx-1 px-1 backdrop-blur-glass" style="background: color-mix(in srgb, var(--bg-canvas) 88%, transparent);">
+        <div class="flex flex-wrap items-center gap-1 border-b" style="border-color: var(--border-subtle);">
+          <button type="button" (click)="activeSection.set('overview')"
+                  class="min-h-11 px-4 py-2.5 text-sm font-medium relative transition-colors"
+                  [class.text-fg-strong]="activeSection() === 'overview'"
+                  [class.text-fg-muted]="activeSection() !== 'overview'">
+            Overview
+            @if (activeSection() === 'overview') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }
+          </button>
+          <button type="button" (click)="activeSection.set('tracks')"
+                  class="min-h-11 px-4 py-2.5 text-sm font-medium relative transition-colors"
+                  [class.text-fg-strong]="activeSection() === 'tracks'"
+                  [class.text-fg-muted]="activeSection() !== 'tracks'">
+            Tracks
+            @if (activeSection() === 'tracks') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }
+          </button>
+          @if (hasExtendedContent()) {
+            <button type="button" (click)="activeSection.set('booklet')" class="min-h-11 px-4 py-2.5 text-sm font-medium relative transition-colors" [class.text-fg-strong]="activeSection() === 'booklet'" [class.text-fg-muted]="activeSection() !== 'booklet'">Booklet @if (activeSection() === 'booklet') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }</button>
+            <button type="button" (click)="activeSection.set('lyrics')" class="min-h-11 px-4 py-2.5 text-sm font-medium relative transition-colors" [class.text-fg-strong]="activeSection() === 'lyrics'" [class.text-fg-muted]="activeSection() !== 'lyrics'">Lyrics @if (activeSection() === 'lyrics') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }</button>
+            <button type="button" (click)="activeSection.set('gallery')" class="min-h-11 px-4 py-2.5 text-sm font-medium relative transition-colors" [class.text-fg-strong]="activeSection() === 'gallery'" [class.text-fg-muted]="activeSection() !== 'gallery'">Gallery @if (activeSection() === 'gallery') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }</button>
+            <button type="button" (click)="activeSection.set('videos')" class="min-h-11 px-4 py-2.5 text-sm font-medium relative transition-colors" [class.text-fg-strong]="activeSection() === 'videos'" [class.text-fg-muted]="activeSection() !== 'videos'">Videos @if (activeSection() === 'videos') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }</button>
+          }
+        </div>
+      </div>
+
+      <!-- Ingest summary panel (demoted below primary nav) -->
       @if (ingestSummary(); as ingest) {
         <div class="surface p-5">
           <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -87,30 +113,6 @@
           </div>
         </div>
       }
-
-      <!-- Tabs -->
-      <div class="flex flex-wrap items-center gap-1 border-b" style="border-color: var(--border-subtle);">
-        <button type="button" (click)="activeSection.set('overview')"
-                class="px-4 py-2.5 text-sm font-medium relative transition-colors"
-                [class.text-fg-strong]="activeSection() === 'overview'"
-                [class.text-fg-muted]="activeSection() !== 'overview'">
-          Overview
-          @if (activeSection() === 'overview') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }
-        </button>
-        <button type="button" (click)="activeSection.set('tracks')"
-                class="px-4 py-2.5 text-sm font-medium relative transition-colors"
-                [class.text-fg-strong]="activeSection() === 'tracks'"
-                [class.text-fg-muted]="activeSection() !== 'tracks'">
-          Tracks
-          @if (activeSection() === 'tracks') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }
-        </button>
-        @if (hasExtendedContent()) {
-          <button type="button" (click)="activeSection.set('booklet')" class="px-4 py-2.5 text-sm font-medium relative transition-colors" [class.text-fg-strong]="activeSection() === 'booklet'" [class.text-fg-muted]="activeSection() !== 'booklet'">Booklet @if (activeSection() === 'booklet') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }</button>
-          <button type="button" (click)="activeSection.set('lyrics')" class="px-4 py-2.5 text-sm font-medium relative transition-colors" [class.text-fg-strong]="activeSection() === 'lyrics'" [class.text-fg-muted]="activeSection() !== 'lyrics'">Lyrics @if (activeSection() === 'lyrics') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }</button>
-          <button type="button" (click)="activeSection.set('gallery')" class="px-4 py-2.5 text-sm font-medium relative transition-colors" [class.text-fg-strong]="activeSection() === 'gallery'" [class.text-fg-muted]="activeSection() !== 'gallery'">Gallery @if (activeSection() === 'gallery') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }</button>
-          <button type="button" (click)="activeSection.set('videos')" class="px-4 py-2.5 text-sm font-medium relative transition-colors" [class.text-fg-strong]="activeSection() === 'videos'" [class.text-fg-muted]="activeSection() !== 'videos'">Videos @if (activeSection() === 'videos') { <span class="absolute bottom-0 inset-x-3 h-0.5 rounded-full" style="background: var(--album-accent);"></span> }</button>
-        }
-      </div>
 
       @if (activeSection() === 'overview') {
         <section id="overview" class="anim-fade">
@@ -143,16 +145,23 @@
         </style>
 
         <div class="surface overflow-hidden">
+          <!-- Column headers: # / title / plays / time / heart -->
+          <div class="hidden sm:grid grid-cols-[2rem_1fr_4.5rem_3.5rem_2.5rem] gap-3 px-4 sm:px-5 py-2 text-[10px] uppercase tracking-widest text-fg-faint font-mono border-b" style="border-color: var(--border-subtle);">
+            <div class="text-center">#</div>
+            <div>Title</div>
+            <div class="text-right">Plays</div>
+            <div class="text-right">Time</div>
+            <div></div>
+          </div>
           <div class="divide-y" style="border-color: var(--border-subtle);">
             @for (track of m.tracks; track track.trackId; let idx = $index) {
               <div
-                class="group flex items-center gap-4 px-4 sm:px-5 py-3 cursor-pointer transition-colors"
-                [class.bg-album-soft]="playerService.currentTrack()?.id === track.trackId"
+                class="group grid grid-cols-[2rem_1fr_auto] sm:grid-cols-[2rem_1fr_4.5rem_3.5rem_2.5rem] items-center gap-3 px-4 sm:px-5 py-3 min-h-11 cursor-pointer transition-colors"
                 [style.background]="playerService.currentTrack()?.id === track.trackId ? 'var(--album-accent-soft)' : ''"
                 [class.hover:bg-white/[0.025]]="playerService.currentTrack()?.id !== track.trackId"
                 (click)="playTrack(track)">
 
-                <div class="w-7 flex items-center justify-center shrink-0">
+                <div class="flex items-center justify-center shrink-0">
                   @if (playerService.currentTrack()?.id === track.trackId && playerService.isPlaying()) {
                     <div class="flex items-end gap-[2px] h-5">
                       <div class="eq-bar eq-bar-1"></div>
@@ -164,34 +173,34 @@
                   }
                 </div>
 
-                <div class="w-10 h-10 rounded-md overflow-hidden bg-elev shrink-0">
-                  <img [src]="trackArtUrls()[track.trackId] || albumCoverUrl()"
-                       class="w-full h-full object-cover"
-                       (error)="handleTrackArtError($event, track.trackId)"
-                       loading="lazy">
-                </div>
-
-                <div class="flex-1 min-w-0">
-                  <div class="text-sm font-medium leading-snug truncate transition-colors"
-                       [style.color]="playerService.currentTrack()?.id === track.trackId ? 'var(--album-accent)' : 'var(--fg-strong)'">
-                    {{ track.title }}
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-10 h-10 rounded-md overflow-hidden bg-elev shrink-0 hidden xs:block sm:block">
+                    <img [src]="trackArtUrls()[track.trackId] || albumCoverUrl()"
+                         class="w-full h-full object-cover"
+                         (error)="handleTrackArtError($event, track.trackId)"
+                         loading="lazy">
                   </div>
-                  <div class="mt-1.5 h-[3px] rounded-full overflow-hidden w-full max-w-[200px]" style="background: rgba(255,255,255,0.05);">
-                    <div class="h-full rounded-full transition-all duration-700 ease-out"
-                         [style.width.%]="getPopularity(track.trackId)"
-                         [style.background]="playerService.currentTrack()?.id === track.trackId ? 'var(--album-accent)' : 'rgba(255,255,255,0.2)'">
+                  <div class="min-w-0 flex-1">
+                    <div class="text-sm font-medium leading-snug truncate transition-colors"
+                         [style.color]="playerService.currentTrack()?.id === track.trackId ? 'var(--album-accent)' : 'var(--fg-strong)'">
+                      {{ track.title }}
+                    </div>
+                    <div class="mt-1.5 h-[3px] rounded-full overflow-hidden w-full max-w-[200px]" style="background: rgba(255,255,255,0.05);">
+                      <div class="h-full rounded-full transition-all duration-700 ease-out"
+                           [style.width.%]="getPopularity(track.trackId)"
+                           [style.background]="playerService.currentTrack()?.id === track.trackId ? 'var(--album-accent)' : 'rgba(255,255,255,0.2)'">
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                <div class="hidden sm:flex items-center gap-1 text-xs text-fg-faint group-hover:text-fg-muted transition-colors shrink-0 tabular-nums font-mono">
-                  <svg class="h-3 w-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd" /></svg>
+                <div class="hidden sm:flex items-center justify-end gap-1 text-xs text-fg-faint group-hover:text-fg-muted transition-colors tabular-nums font-mono">
                   {{ trackPlayCounts()[track.trackId] ?? 0 }}
                 </div>
 
-                <div class="font-mono text-xs text-fg-faint group-hover:text-fg-muted transition-colors shrink-0">{{ formatTime(track.durationSec) }}</div>
+                <div class="font-mono text-xs text-fg-faint group-hover:text-fg-muted transition-colors text-right">{{ formatTime(track.durationSec) }}</div>
 
-                <button class="heart-btn shrink-0 p-1 rounded-full"
+                <button class="heart-btn shrink-0 p-2 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 sm:p-1 rounded-full flex items-center justify-center justify-self-end"
                         [style.color]="favorites().has(track.trackId) ? 'var(--album-accent)' : 'var(--fg-faint)'"
                         [style.filter]="favorites().has(track.trackId) ? 'drop-shadow(0 0 6px var(--album-accent-glow))' : 'none'"
                         (click)="toggleFavorite(track.trackId, $event)">

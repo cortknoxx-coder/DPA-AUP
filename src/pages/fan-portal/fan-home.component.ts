@@ -52,6 +52,29 @@ export class FanHomeComponent {
     this.router.navigate(['/fan/auth']);
   }
 
+  /** Primary hero CTA — start first on-device track when possible, else open the album. */
+  playConnectedAlbum() {
+    const album = this.connectedAlbum();
+    const lib = this.library();
+    const first = lib?.tracks?.[0];
+    if (first && this.connectionService.connectionStatus() === 'wifi') {
+      const cover = album?.artworkUrl || this.defaultCover;
+      this.playerService.play({
+        id: first.id,
+        title: first.title,
+        artist: album?.artistName || 'Artist',
+        album: album?.title || 'Album',
+        duration: first.durationSec,
+        coverUrl: cover,
+        blobId: first.id,
+      });
+      return;
+    }
+    if (album?.id) {
+      void this.router.navigate(['/fan/app/album', album.id]);
+    }
+  }
+
   formatTrackDuration(sec: number): string {
     const m = Math.floor(sec / 60);
     const s = sec % 60;

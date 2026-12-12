@@ -383,6 +383,21 @@ export class DeviceWifiService {
     return false;
   }
 
+  async seekTo(ms: number): Promise<boolean> {
+    const clamped = Math.max(0, Math.floor(ms));
+    for (const root of this.commandRootsInPriorityOrder()) {
+      try {
+        const response = await fetch(`${root}/api/audio/seek?ms=${clamped}`);
+        const result = await response.json().catch(() => null);
+        if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
+        if (result?.ok === true || response.ok) return true;
+      } catch {
+        if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
+      }
+    }
+    return false;
+  }
+
   async getMeshPeers(): Promise<any> {
     // Mesh endpoint not implemented in current firmware build.
     return { active: false, peers: 0, peerList: [] };

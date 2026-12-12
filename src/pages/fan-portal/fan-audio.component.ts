@@ -358,6 +358,37 @@ import { A2dpDevice, AudioWidthMode, EqPreset, PlaybackMode } from '../../types'
       margin-bottom: 12px;
     }
 
+    .studio-group {
+      display: grid;
+      gap: 10px;
+    }
+
+    .studio-group-label {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 2px;
+      font-family: "SFMono-Regular", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 10px;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: rgba(245, 245, 244, 0.42);
+      font-weight: 700;
+    }
+
+    .studio-group-label strong {
+      color: rgba(245, 245, 244, 0.72);
+      font-weight: 800;
+    }
+
+    .studio-group.advanced {
+      margin-top: 4px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      opacity: 0.92;
+    }
+
     .lamp-row {
       display: inline-flex;
       gap: 6px;
@@ -772,129 +803,138 @@ import { A2dpDevice, AudioWidthMode, EqPreset, PlaybackMode } from '../../types'
 
               <section class="side-panel">
                 <div class="module-stack">
-                  <div class="module">
-                    <div class="module-title">
-                      <span>Master Trim</span>
-                      <div class="lamp-row">
-                        <span></span>
-                        <span class="live"></span>
-                        <span></span>
+                  <!-- Primary studio: volume + EQ + width -->
+                  <div class="studio-group">
+                    <div class="studio-group-label"><strong>Studio</strong><span>Primary</span></div>
+
+                    <div class="module">
+                      <div class="module-title">
+                        <span>Master Trim</span>
+                        <div class="lamp-row">
+                          <span></span>
+                          <span class="live"></span>
+                          <span></span>
+                        </div>
                       </div>
-                    </div>
 
-                    <div class="big-readout">
-                      <strong>{{ currentVolume() }}</strong>
-                      <span>Output</span>
-                    </div>
-
-                    <div class="vu-track">
-                      <div class="vu-fill" [style.width.%]="currentVolume()"></div>
-                    </div>
-
-                    <div class="trim-grid mt-3">
-                      <button class="console-button tight trim-button" (click)="volumeDown()" aria-label="Lower output">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-                          <path d="M6 12h12"></path>
-                        </svg>
-                      </button>
-                      <div class="tiny-readout">
-                        <span>Limiter</span>
-                        <strong>{{ currentVolume() > 90 ? 'Near ceiling' : 'Headroom' }}</strong>
+                      <div class="big-readout">
+                        <strong>{{ currentVolume() }}</strong>
+                        <span>Output</span>
                       </div>
-                      <button class="console-button tight trim-button" (click)="volumeUp()" aria-label="Raise output">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-                          <path d="M12 6v12"></path>
-                          <path d="M6 12h12"></path>
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
 
-                  <div class="module">
-                    <div class="module-title">
-                      <span>EQ Profiles</span>
-                      <div class="lamp-row">
-                        <span class="live"></span>
-                        <span></span>
-                        <span></span>
+                      <div class="vu-track">
+                        <div class="vu-fill" [style.width.%]="currentVolume()"></div>
                       </div>
-                    </div>
 
-                    <div class="preset-grid">
-                      @for (preset of eqPresets; track preset.id) {
-                        <button
-                          class="console-button pad"
-                          [class.active]="currentEq() === preset.id"
-                          (click)="setEq(preset.id)">
-                          <div class="button-head">
-                            <span>{{ preset.label }}</span>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                              <path [attr.d]="preset.iconPath"></path>
-                            </svg>
-                          </div>
-                          <div class="button-meta">{{ preset.meta }}</div>
+                      <div class="trim-grid mt-3">
+                        <button class="console-button tight trim-button" (click)="volumeDown()" aria-label="Lower output">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                            <path d="M6 12h12"></path>
+                          </svg>
                         </button>
-                      }
-                    </div>
-                  </div>
-
-                  <div class="module">
-                    <div class="module-title">
-                      <span>Stereo</span>
-                      <div class="lamp-row">
-                        <span [class.live]="currentWidth() === 'off'"></span>
-                        <span [class.live]="currentWidth() === 'enhanced'"></span>
-                        <span></span>
+                        <div class="tiny-readout">
+                          <span>Limiter</span>
+                          <strong>{{ currentVolume() > 90 ? 'Near ceiling' : 'Headroom' }}</strong>
+                        </div>
+                        <button class="console-button tight trim-button" (click)="volumeUp()" aria-label="Raise output">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+                            <path d="M12 6v12"></path>
+                            <path d="M6 12h12"></path>
+                          </svg>
+                        </button>
                       </div>
                     </div>
 
-                    <div class="mode-grid">
-                      @for (mode of widthModes; track mode.id) {
-                        <button
-                          class="console-button pad"
-                          [class.active]="currentWidth() === mode.id"
-                          (click)="setStereoWidth(mode.id)">
-                          <div class="button-head">
-                            <span>{{ mode.label }}</span>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                              <path [attr.d]="mode.iconPath"></path>
-                            </svg>
-                          </div>
-                          <div class="button-meta">{{ mode.meta }}</div>
-                        </button>
-                      }
-                    </div>
-                  </div>
+                    <div class="module">
+                      <div class="module-title">
+                        <span>EQ Profiles</span>
+                        <div class="lamp-row">
+                          <span class="live"></span>
+                          <span></span>
+                          <span></span>
+                        </div>
+                      </div>
 
-                  <div class="module">
-                    <div class="module-title">
-                      <span>Transport</span>
-                      <div class="lamp-row">
-                        <span [class.live]="currentMode() === 'normal'"></span>
-                        <span [class.live]="currentMode() === 'repeat_one'"></span>
-                        <span></span>
+                      <div class="preset-grid">
+                        @for (preset of eqPresets; track preset.id) {
+                          <button
+                            class="console-button pad"
+                            [class.active]="currentEq() === preset.id"
+                            (click)="setEq(preset.id)">
+                            <div class="button-head">
+                              <span>{{ preset.label }}</span>
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                                <path [attr.d]="preset.iconPath"></path>
+                              </svg>
+                            </div>
+                            <div class="button-meta">{{ preset.meta }}</div>
+                          </button>
+                        }
                       </div>
                     </div>
 
-                    <div class="mode-grid">
-                      @for (mode of playbackModes; track mode.id) {
-                        <button
-                          class="console-button pad"
-                          [class.active]="currentMode() === mode.id"
-                          (click)="setMode(mode.id)">
-                          <div class="button-head">
-                            <span>{{ mode.label }}</span>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                              <path [attr.d]="mode.iconPath"></path>
-                            </svg>
-                          </div>
-                          <div class="button-meta">{{ mode.meta }}</div>
-                        </button>
-                      }
+                    <div class="module">
+                      <div class="module-title">
+                        <span>Stereo Width</span>
+                        <div class="lamp-row">
+                          <span [class.live]="currentWidth() === 'off'"></span>
+                          <span [class.live]="currentWidth() === 'enhanced'"></span>
+                          <span></span>
+                        </div>
+                      </div>
+
+                      <div class="mode-grid">
+                        @for (mode of widthModes; track mode.id) {
+                          <button
+                            class="console-button pad"
+                            [class.active]="currentWidth() === mode.id"
+                            (click)="setStereoWidth(mode.id)">
+                            <div class="button-head">
+                              <span>{{ mode.label }}</span>
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                                <path [attr.d]="mode.iconPath"></path>
+                              </svg>
+                            </div>
+                            <div class="button-meta">{{ mode.meta }}</div>
+                          </button>
+                        }
+                      </div>
                     </div>
                   </div>
 
-                  <div class="module">
+                  <!-- Advanced: transport + A2DP (same controls, demoted chrome) -->
+                  <div class="studio-group advanced">
+                    <div class="studio-group-label"><strong>Advanced</strong><span>Transport · Route</span></div>
+
+                    <div class="module">
+                      <div class="module-title">
+                        <span>Transport</span>
+                        <div class="lamp-row">
+                          <span [class.live]="currentMode() === 'normal'"></span>
+                          <span [class.live]="currentMode() === 'repeat_one'"></span>
+                          <span></span>
+                        </div>
+                      </div>
+
+                      <div class="mode-grid">
+                        @for (mode of playbackModes; track mode.id) {
+                          <button
+                            class="console-button pad"
+                            [class.active]="currentMode() === mode.id"
+                            (click)="setMode(mode.id)">
+                            <div class="button-head">
+                              <span>{{ mode.label }}</span>
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                                <path [attr.d]="mode.iconPath"></path>
+                              </svg>
+                            </div>
+                            <div class="button-meta">{{ mode.meta }}</div>
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    <div class="module">
                     <div class="module-title">
                       <span>Bluetooth Route</span>
                       <div class="lamp-row">
@@ -952,6 +992,7 @@ import { A2dpDevice, AudioWidthMode, EqPreset, PlaybackMode } from '../../types'
                         }
                       </div>
                     }
+                  </div>
                   </div>
 
                 </div>

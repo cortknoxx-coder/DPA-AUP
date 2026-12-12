@@ -22,8 +22,10 @@
   --glass-blur:20px;
   --radius:16px;
   --tab-height:72px;
-  --status-height:48px;
+  --status-height:40px;
   --hud-height:50px;
+  --track-accent:var(--pink);
+  --accent:var(--track-accent);
 }
 html,body{height:100%;overflow:hidden}
 body{
@@ -78,22 +80,25 @@ body.is-playing .bg-glow::after{animation-duration:10s}
   position:fixed;top:0;left:0;right:0;z-index:100;
   height:var(--status-height);
   display:flex;align-items:center;justify-content:space-between;
-  padding:0 20px;
-  background:rgba(10,10,10,0.85);
+  padding:0 14px;
+  background:rgba(10,10,10,0.88);
   backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);
   border-bottom:1px solid rgba(255,255,255,0.04);
 }
-.sb-left{display:flex;align-items:center;gap:8px}
-.sb-device{font-size:14px;font-weight:700;color:var(--bright);letter-spacing:0.5px}
-.sb-dot{width:7px;height:7px;border-radius:50%;background:#34d399;box-shadow:0 0 8px rgba(52,211,153,0.6);transition:all 0.3s}
+.sb-left{display:flex;align-items:center;gap:8px;min-width:0}
+.sb-device{font-size:13px;font-weight:700;color:var(--bright);letter-spacing:0.4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.sb-dot{width:7px;height:7px;border-radius:50%;background:#34d399;box-shadow:0 0 8px rgba(52,211,153,0.6);transition:all 0.3s;flex-shrink:0}
 .sb-dot.offline{background:#ef4444;box-shadow:0 0 8px rgba(239,68,68,0.6)}
-.sb-right{display:flex;align-items:center;gap:10px}
-.sb-battery{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--dim);font-weight:600}
+.sb-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.sb-battery{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim);font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .sb-battery svg{width:20px;height:12px}
-.sb-brand{display:flex;flex-direction:column;gap:2px}
+.sb-wifi{display:flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:var(--dim);letter-spacing:0.6px;text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.sb-wifi svg{width:14px;height:14px}
+.sb-brand{display:flex;flex-direction:column;gap:1px;min-width:0}
 .sb-device-meta{
-  font-size:9px;font-weight:700;color:#94a3b8;
-  letter-spacing:1.8px;text-transform:uppercase;
+  font-size:10px;font-weight:700;color:var(--bright);
+  letter-spacing:0.4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42vw;
 }
 
 /* ── DPA Brand System ─────────────────────────────────────── */
@@ -303,17 +308,18 @@ body.is-playing .bg-glow::after{animation-duration:10s}
 }
 .tab-btn{
   flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  gap:4px;background:none;border:none;color:var(--dim);
+  gap:3px;background:none;border:none;color:var(--dim);
   font-size:10px;font-weight:600;letter-spacing:0.3px;
   cursor:pointer;transition:color 0.25s;position:relative;
+  min-height:44px;min-width:44px;padding:6px 2px;
 }
-.tab-btn svg{width:24px;height:24px;transition:all 0.25s}
-.tab-btn.active{color:var(--pink)}
-.tab-btn.active svg{filter:drop-shadow(0 0 6px rgba(0,136,255,0.5))}
+.tab-btn svg{width:22px;height:22px;transition:all 0.25s}
+.tab-btn.active{color:var(--track-accent, var(--pink))}
+.tab-btn.active svg{filter:drop-shadow(0 0 6px color-mix(in srgb, var(--track-accent, var(--pink)) 55%, transparent))}
 .tab-btn .badge{
   position:absolute;top:6px;right:50%;margin-right:-18px;
   min-width:16px;height:16px;border-radius:8px;
-  background:var(--pink);color:#fff;font-size:9px;font-weight:700;
+  background:var(--track-accent, var(--pink));color:#fff;font-size:9px;font-weight:700;
   display:flex;align-items:center;justify-content:center;padding:0 4px;
   display:none;
 }
@@ -420,6 +426,52 @@ body.is-playing .hero-art-wrap{box-shadow:0 16px 64px rgba(0,136,255,0.15), 0 0 
 .home-track-name{font-size:14px;font-weight:600;color:var(--bright);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .home-track-detail{font-size:11px;color:var(--dim);margin-top:2px}
 .home-track-dur{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums;flex-shrink:0}
+
+/* Home primary play CTA */
+.home-play-row{display:flex;justify-content:center;margin-top:18px}
+.home-play-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:48px;min-width:160px;padding:0 28px;border:none;border-radius:999px;
+  background:var(--track-accent, var(--pink));color:#fff;
+  font-size:15px;font-weight:800;letter-spacing:0.2px;cursor:pointer;
+  box-shadow:0 10px 28px color-mix(in srgb, var(--track-accent, var(--pink)) 35%, transparent);
+}
+.home-play-btn:active{transform:scale(0.97)}
+.home-play-btn svg{width:18px;height:18px}
+.home-tracklist-label{opacity:0.9}
+
+/* Denser track rows */
+.track-row{
+  min-height:52px;padding:8px 10px;gap:10px;margin-bottom:4px;
+}
+.track-row .heart-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.track-row.now-playing{
+  background:color-mix(in srgb, var(--track-accent, var(--pink)) 8%, transparent);
+  border:1px solid color-mix(in srgb, var(--track-accent, var(--pink)) 18%, transparent);
+}
+.track-row.now-playing .track-row-title{color:var(--track-accent, var(--pink))}
+.home-track-row.now-playing{
+  border-color:color-mix(in srgb, var(--track-accent, var(--pink)) 28%, transparent);
+  background:color-mix(in srgb, var(--track-accent, var(--pink)) 8%, transparent);
+  box-shadow:none;
+}
+.home-track-row.now-playing .home-track-num{color:var(--track-accent, var(--pink))}
+.album-meta-chip .amc-val{color:var(--track-accent, var(--pink))}
+.album-dpa-badge{color:var(--track-accent, var(--pink))}
+.np-btn.np-play{background:linear-gradient(135deg, var(--track-accent, var(--pink)), color-mix(in srgb, var(--track-accent, var(--pink)) 70%, #000))}
+.np-progress-fill{background:var(--track-accent, var(--pink))}
+
+/* Device settings sections */
+.device-section{margin-bottom:18px}
+.device-section-head{
+  display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+  margin:4px 0 10px;
+}
+.device-section-title{
+  font-size:10px;font-weight:800;color:var(--dim);
+  text-transform:uppercase;letter-spacing:1.6px;
+}
+.device-section-note{font-size:10px;color:var(--dim);opacity:0.8}
 
 /* Now Playing Bar (persistent, above tab bar) */
 .now-playing-bar{
@@ -1989,21 +2041,19 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
   </div>
 </div>
 
-<!-- Status Bar -->
+<!-- Status Bar — compact: DUID + battery/USB + Wi-Fi -->
 <div class="status-bar">
   <div class="sb-left">
     <div class="sb-dot" id="connDot"></div>
     <div class="sb-brand">
-      <div class="brand-mark brand-mark--micro brand-mark--plain">
-        <div class="brand-mark-main">
-          <div class="brand-mark-top"><span class="brand-mark-word">DPA</span><span class="brand-mark-tm">TM</span></div>
-          <div class="brand-mark-bottom"><span class="brand-mark-rule"></span><span class="brand-mark-desc">DEVICE DASHBOARD</span></div>
-        </div>
-      </div>
-      <div class="sb-device-meta" id="deviceNameMeta">Portal Console</div>
+      <div class="sb-device-meta" id="deviceNameMeta">DPA</div>
     </div>
   </div>
   <div class="sb-right">
+    <div class="sb-wifi" id="wifiInfo" title="Link">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1.2" fill="currentColor"/></svg>
+      <span id="wifiLabel">AP</span>
+    </div>
     <div class="sb-battery" id="batteryInfo">
       <svg viewBox="0 0 24 14"><rect x="0.5" y="0.5" width="20" height="13" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="1"/><rect x="21" y="4" width="2.5" height="6" rx="1" fill="currentColor" opacity="0.4"/><rect id="battFill" x="2" y="2.5" width="16" height="9" rx="1" fill="#34d399"/></svg>
       <span id="battPct">--</span>
@@ -2062,12 +2112,18 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
           <span class="album-dpa-sep"></span>
           <span>Analog Out</span>
         </div>
+        <div class="home-play-row">
+          <button class="home-play-btn" type="button" onclick="playHomeAlbum()" aria-label="Play album">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            Play
+          </button>
+        </div>
       </div>
 
-      <!-- Quick Track List -->
+      <!-- Quick Track List (secondary) -->
       <div class="home-tracklist">
         <div class="home-tracklist-header">
-          <div class="home-tracklist-label">Tracklist</div>
+          <div class="home-tracklist-label">Up next</div>
         </div>
         <div id="homeTrackList"></div>
       </div>
@@ -2075,7 +2131,7 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
   </div>
 
   <!-- ── NOW PLAYING BAR (persistent, above tab bar) ─────── -->
-  <div class="now-playing-bar" id="nowPlayingBar" style="display:none">
+  <div class="now-playing-bar" id="nowPlayingBar" style="display:flex">
     <div class="np-progress"><div class="np-progress-fill" id="npProgressFill"></div></div>
     <div class="np-top-row">
       <div class="np-art" id="npArt" onclick="openNowPlaying()"></div>
@@ -2199,7 +2255,7 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
   <!-- ── TRACKS TAB ───────────────────────────────────────── -->
   <div class="tab-panel" id="panelTracks">
     <div class="tab-inner">
-      <div class="card-label">Track List</div>
+      <div class="card-label">Tracks</div>
       <div id="trackList"></div>
     </div>
   </div>
@@ -2235,6 +2291,8 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
   <!-- ── DEVICE TAB ───────────────────────────────────────── -->
   <div class="tab-panel" id="panelDevice">
     <div class="tab-inner">
+      <div class="device-section" id="deviceSectionLed">
+      <div class="device-section-head"><div class="device-section-title">LED</div><div class="device-section-note">Mood & brightness</div></div>
       <!-- LED Mirror -->
       <div class="glass led-console">
         <div class="led-console-top">
@@ -2283,9 +2341,11 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
           <span class="bright-label" id="brightLabel">78%</span>
         </div>
       </div>
+      </div>
 
+      <div class="device-section" id="deviceSectionStorage">
+      <div class="device-section-head"><div class="device-section-title">Storage & Link</div><div class="device-section-note">Wi‑Fi · SD · runtime</div></div>
       <!-- Device Info -->
-      <div class="card-label">Device Info</div>
       <div class="runtime-detail" id="runtimeDetailCard">
         <div class="runtime-detail-title" id="runtimeDetailTitle">Device Status</div>
         <div class="runtime-detail-body" id="runtimeDetailBody">Waiting for live device runtime state...</div>
@@ -2307,9 +2367,10 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
         </div>
         <div class="mesh-peers" id="meshPeers"></div>
       </div>
+      </div>
 
-      <!-- Portal Section -->
-      <div class="card-label" style="margin-top:16px">Portal</div>
+      <div class="device-section" id="deviceSectionPortal">
+      <div class="device-section-head"><div class="device-section-title">Portal</div><div class="device-section-note">Fan · Creator</div></div>
       <div class="portal-section">
         <div class="portal-standard">
           <div class="brand-mark brand-mark--compact brand-mark--plain">
@@ -2350,7 +2411,10 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
           <span style="margin-left:auto;font-size:11px" id="portalSyncTime">Last sync: 2 min ago</span>
         </div>
       </div>
+      </div>
 
+      <div class="device-section" id="deviceSectionAdmin">
+      <div class="device-section-head"><div class="device-section-title">Admin</div><div class="device-section-note">Unlock via DUID</div></div>
       <div class="admin-unlock">
         <div class="admin-label">
           <svg viewBox="0 0 24 24" fill="none" stroke="#ffd700" stroke-width="2" stroke-linecap="round" width="14" height="14"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -3469,7 +3533,13 @@ function updateUI() {
   updateEqPills();
   updateDspUi();
   syncHeartStates();
-  document.getElementById('deviceNameMeta').textContent = S.deviceName;
+  document.getElementById('deviceNameMeta').textContent = S.deviceName || S.duid || 'DPA';
+  const wifiLabel = document.getElementById('wifiLabel');
+  if (wifiLabel) {
+    const link = (S.httpMode === 'full') ? 'Live' : (S.httpMode || 'AP');
+    const maint = S.wifiMaintenance && S.wifiMaintenance !== 'normal' ? S.wifiMaintenance : '';
+    wifiLabel.textContent = maint ? (link + '·' + maint) : link;
+  }
   // Always refresh album info — device metadata can render without tracks
   updateAlbumSummary();
   if (S._metaDirty) {
@@ -3553,13 +3623,10 @@ function updatePlayState() {
   // Now-playing bar icons
   document.getElementById('npPlayIcon').style.display = isPlay ? 'none' : 'block';
   document.getElementById('npPauseIcon').style.display = isPlay ? 'block' : 'none';
-  // Show now-playing bar when tracks are loaded
+  // Persistent mini player above tab bar
   const npBar = document.getElementById('nowPlayingBar');
-  if (S.tracks.length > 0) {
-    npBar.style.display = 'flex';
-    // Adjust tab panel bottom padding for now-playing bar
-    document.documentElement.style.setProperty('--np-bar-height', '88px');
-  }
+  if (npBar) npBar.style.display = 'flex';
+  document.documentElement.style.setProperty('--np-bar-height', '88px');
   // Start mock features if playing in mock mode (local data only, no fetches)
   if (S.mock && isPlay && !featuresTimer) {
     featuresTimer = setInterval(pollFeatures, 1500);
@@ -4262,11 +4329,11 @@ function buildTrackList() {
           <span class="play-count">${fmtCount(t.plays)} plays</span>
         </div>
       </div>
-      <button class="heart-btn ${isFav ? 'liked' : ''}" id="heart${i}" onclick="event.stopPropagation();toggleHeart(${i})">
-        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="${isFav ? 'currentColor' : 'none'}"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-      </button>
       <button class="track-info-btn" onclick="event.stopPropagation();openTrackDetail(${i})" aria-label="Track info">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+      </button>
+      <button class="heart-btn ${isFav ? 'liked' : ''}" id="heart${i}" onclick="event.stopPropagation();toggleHeart(${i})">
+        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="${isFav ? 'currentColor' : 'none'}"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
       </button>
     </div>`;
   }).join('');
@@ -4284,6 +4351,15 @@ function updateTrackListHighlight() {
       numEl.textContent = i + 1;
     }
   });
+}
+
+function playHomeAlbum() {
+  if (!S.tracks.length) return;
+  if (S.playing && S.trackIndex >= 0) {
+    apiCmd('toggle');
+    return;
+  }
+  playTrack(S.trackIndex >= 0 ? S.trackIndex : 0);
 }
 
 function playTrack(idx) {
@@ -4309,7 +4385,8 @@ function playTrack(idx) {
     S.trackArtist = track.artist;
   }
   var npBar = document.getElementById('nowPlayingBar');
-  if (S.tracks.length > 0) npBar.style.display = 'flex';
+  if (npBar) npBar.style.display = 'flex';
+  document.documentElement.style.setProperty('--np-bar-height', '88px');
   // Fire API call immediately (non-blocking)
   fetch(API_BASE + '/api/track?i=' + idx).catch(function(){});
   // Defer heavy work (hero cover, LED mirror, tint) to next frame

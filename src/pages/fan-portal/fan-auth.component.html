@@ -16,7 +16,7 @@
         Checking for an already connected DPA…
       </p>
     } @else {
-      <p class="text-fg-muted mt-3">If your DPA is already on Wi-Fi or attached over USB-C, the portal should pick it up first.</p>
+      <p class="text-fg-muted mt-3">Pick the recommended path for where you are — other options stay available below.</p>
     }
     <div class="mt-5 surface px-4 py-3 text-left">
       <div class="eyebrow">Portal Rule</div>
@@ -25,75 +25,121 @@
     </div>
   </div>
 
-  <div class="w-full max-w-sm space-y-3 mt-10 z-10 anim-stagger" [class.opacity-50]="autoProbing()" [class.pointer-events-none]="autoProbing()">
-    <!-- USB-C Bridge -->
-    <button (click)="connectUSB()" [disabled]="connectingVia() !== null"
-            class="w-full group relative flex items-center gap-4 px-5 py-4 surface hover:border-default transition-all duration-300 hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0">
-      <div class="absolute left-0 top-0 bottom-0 w-0.5 rounded-l-2xl transition-transform duration-300 scale-y-0 group-hover:scale-y-100" style="background: var(--success);"></div>
-      <div style="color: var(--success);">
-        <svg class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg>
-      </div>
-      <div class="text-left flex-1">
-        <h3 class="font-semibold text-fg-strong">{{ isHostedPortal ? 'Cloud Relay' : 'USB-C Bridge' }}</h3>
-        <p class="text-xs text-fg-muted">{{ isHostedPortal ? 'Use the authenticated Vercel relay session when the DPA has internet.' : 'Connect via the DPA Desktop Bridge application.' }}</p>
-      </div>
-    </button>
+  <div class="w-full max-w-sm space-y-4 mt-10 z-10 anim-stagger" [class.opacity-50]="autoProbing()" [class.pointer-events-none]="autoProbing()">
 
-    <!-- Bluetooth LE -->
-    <button (click)="connectBluetooth()" [disabled]="connectingVia() !== null"
-            class="w-full group relative flex items-center gap-4 px-5 py-4 surface hover:border-default transition-all duration-300 hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0">
-      <div class="absolute left-0 top-0 bottom-0 w-0.5 rounded-l-2xl transition-transform duration-300 scale-y-0 group-hover:scale-y-100" style="background: var(--info);"></div>
-      <div style="color: var(--info);">
-        @if (connectingVia() === 'ble') {
-          <div class="h-7 w-7 flex items-center justify-center"><div class="h-5 w-5 rounded-full border-2 animate-spin" style="border-color: rgba(99,102,241,0.3); border-top-color: var(--info);"></div></div>
-        } @else {
-          <svg class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M6.343 17.657l11.314-11.314m-11.314 0l11.314 11.314L12 12l-5.657 5.657z" /></svg>
-        }
+    <!-- Recommended path: Wi-Fi when local; Cloud Relay when hosted -->
+    <div>
+      <div class="flex items-center justify-between mb-2 px-0.5">
+        <span class="text-[10px] uppercase tracking-widest font-mono text-fg-faint">Recommended</span>
+        <span class="chip chip-success text-[10px]">{{ isHostedPortal ? 'Hosted portal' : 'On DPA SSID / LAN' }}</span>
       </div>
-      <div class="text-left flex-1">
-        <h3 class="font-semibold text-fg-strong">Bluetooth LE</h3>
-        @if (connectingVia() === 'ble') { <p class="text-xs" style="color: var(--info);">Scanning for devices…</p> }
-        @else if (!hasBle) { <p class="text-xs" style="color: var(--warning);">Not supported in this browser. Use Chrome.</p> }
-        @else { <p class="text-xs text-fg-muted">Pair directly with your DPA device.</p> }
-      </div>
-    </button>
 
-    <!-- WiFi AP -->
-    <button (click)="connectWiFi()" [disabled]="connectingVia() !== null"
-            class="w-full group relative flex items-center gap-4 px-5 py-4 surface hover:border-default transition-all duration-300 hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0">
-      <div class="absolute left-0 top-0 bottom-0 w-0.5 rounded-l-2xl transition-transform duration-300 scale-y-0 group-hover:scale-y-100" style="background: var(--success);"></div>
-      <div style="color: var(--success);">
-        @if (connectingVia() === 'wifi') {
-          <div class="h-7 w-7 flex items-center justify-center"><div class="h-5 w-5 rounded-full border-2 animate-spin" style="border-color: rgba(34,197,94,0.3); border-top-color: var(--success);"></div></div>
-        } @else {
-          <svg class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.858 15.355-5.858 21.213 0" /></svg>
-        }
-      </div>
-      <div class="text-left flex-1">
-        <h3 class="font-semibold text-fg-strong">Wi-Fi / Same LAN</h3>
-        @if (connectingVia() === 'wifi') { <p class="text-xs" style="color: var(--success);">Probing device at {{ deviceService.wifi.deviceIp() }}…</p> }
-        @else { <p class="text-xs text-fg-muted">Use the DPA SSID or keep the DPA on the same home Wi-Fi, then connect.</p> }
-      </div>
-    </button>
+      @if (isHostedPortal) {
+        <button (click)="connectUSB()" [disabled]="connectingVia() !== null"
+                class="w-full group relative flex items-center gap-4 px-5 py-5 min-h-[72px] rounded-2xl transition-all duration-300 hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0"
+                style="background: color-mix(in srgb, var(--success) 12%, var(--bg-elev)); border: 1px solid color-mix(in srgb, var(--success) 45%, transparent);">
+          <div style="color: var(--success);">
+            <svg class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg>
+          </div>
+          <div class="text-left flex-1">
+            <h3 class="font-semibold text-fg-strong text-base">Cloud Relay</h3>
+            <p class="text-xs text-fg-muted mt-0.5">Use the authenticated Vercel relay when the DPA has internet.</p>
+          </div>
+          <svg class="h-4 w-4 text-fg-faint group-hover:text-fg-default transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+      } @else {
+        <button (click)="connectWiFi()" [disabled]="connectingVia() !== null"
+                class="w-full group relative flex items-center gap-4 px-5 py-5 min-h-[72px] rounded-2xl transition-all duration-300 hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0"
+                style="background: color-mix(in srgb, var(--success) 12%, var(--bg-elev)); border: 1px solid color-mix(in srgb, var(--success) 45%, transparent);">
+          <div style="color: var(--success);">
+            @if (connectingVia() === 'wifi') {
+              <div class="h-8 w-8 flex items-center justify-center"><div class="h-5 w-5 rounded-full border-2 animate-spin" style="border-color: rgba(34,197,94,0.3); border-top-color: var(--success);"></div></div>
+            } @else {
+              <svg class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.858 15.355-5.858 21.213 0" /></svg>
+            }
+          </div>
+          <div class="text-left flex-1">
+            <h3 class="font-semibold text-fg-strong text-base">Wi-Fi / Same LAN</h3>
+            @if (connectingVia() === 'wifi') {
+              <p class="text-xs mt-0.5" style="color: var(--success);">Probing device at {{ deviceService.wifi.deviceIp() }}…</p>
+            } @else {
+              <p class="text-xs text-fg-muted mt-0.5">Join the DPA SSID or stay on the same home Wi-Fi, then connect.</p>
+            }
+          </div>
+          <svg class="h-4 w-4 text-fg-faint group-hover:text-fg-default transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+      }
+    </div>
 
-    <!-- NFC Tap -->
-    <button (click)="connectNFC()" [disabled]="connectingVia() !== null"
-            class="w-full group relative flex items-center gap-4 px-5 py-4 surface hover:border-default transition-all duration-300 hover:-translate-y-0.5 disabled:opacity-50 disabled:hover:translate-y-0">
-      <div class="absolute left-0 top-0 bottom-0 w-0.5 rounded-l-2xl transition-transform duration-300 scale-y-0 group-hover:scale-y-100" style="background: var(--info);"></div>
-      <div style="color: var(--info);">
-        @if (connectingVia() === 'nfc') {
-          <div class="h-7 w-7 flex items-center justify-center"><div class="h-5 w-5 rounded-full border-2 animate-spin" style="border-color: rgba(99,102,241,0.3); border-top-color: var(--info);"></div></div>
+    <!-- Secondary paths -->
+    <div>
+      <div class="mb-2 px-0.5">
+        <span class="text-[10px] uppercase tracking-widest font-mono text-fg-faint">Other ways</span>
+      </div>
+      <div class="space-y-2">
+        @if (!isHostedPortal) {
+          <button (click)="connectUSB()" [disabled]="connectingVia() !== null"
+                  class="w-full group relative flex items-center gap-4 px-5 py-3.5 surface hover:border-default transition-all duration-300 disabled:opacity-50">
+            <div style="color: var(--success);">
+              <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg>
+            </div>
+            <div class="text-left flex-1">
+              <h3 class="font-medium text-fg-strong text-sm">USB-C Bridge</h3>
+              <p class="text-xs text-fg-muted">Connect via the DPA Desktop Bridge application.</p>
+            </div>
+          </button>
         } @else {
-          <svg class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M4 4v5h5M4 15v5h5M15 4h5v5M15 20h5v-5" /></svg>
+          <button (click)="connectWiFi()" [disabled]="connectingVia() !== null"
+                  class="w-full group relative flex items-center gap-4 px-5 py-3.5 surface hover:border-default transition-all duration-300 disabled:opacity-50">
+            <div style="color: var(--success);">
+              @if (connectingVia() === 'wifi') {
+                <div class="h-6 w-6 flex items-center justify-center"><div class="h-4 w-4 rounded-full border-2 animate-spin" style="border-color: rgba(34,197,94,0.3); border-top-color: var(--success);"></div></div>
+              } @else {
+                <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.858 15.355-5.858 21.213 0" /></svg>
+              }
+            </div>
+            <div class="text-left flex-1">
+              <h3 class="font-medium text-fg-strong text-sm">Wi-Fi / Same LAN</h3>
+              <p class="text-xs text-fg-muted">Direct device IP when your browser allows local HTTP.</p>
+            </div>
+          </button>
         }
+
+        <button (click)="connectBluetooth()" [disabled]="connectingVia() !== null"
+                class="w-full group relative flex items-center gap-4 px-5 py-3.5 surface hover:border-default transition-all duration-300 disabled:opacity-50">
+          <div style="color: var(--info);">
+            @if (connectingVia() === 'ble') {
+              <div class="h-6 w-6 flex items-center justify-center"><div class="h-4 w-4 rounded-full border-2 animate-spin" style="border-color: rgba(99,102,241,0.3); border-top-color: var(--info);"></div></div>
+            } @else {
+              <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M6.343 17.657l11.314-11.314m-11.314 0l11.314 11.314L12 12l-5.657 5.657z" /></svg>
+            }
+          </div>
+          <div class="text-left flex-1">
+            <h3 class="font-medium text-fg-strong text-sm">Bluetooth LE</h3>
+            @if (connectingVia() === 'ble') { <p class="text-xs" style="color: var(--info);">Scanning for devices…</p> }
+            @else if (!hasBle) { <p class="text-xs" style="color: var(--warning);">Not supported in this browser. Use Chrome.</p> }
+            @else { <p class="text-xs text-fg-muted">Pair directly with your DPA device.</p> }
+          </div>
+        </button>
+
+        <button (click)="connectNFC()" [disabled]="connectingVia() !== null"
+                class="w-full group relative flex items-center gap-4 px-5 py-3.5 surface hover:border-default transition-all duration-300 disabled:opacity-50">
+          <div style="color: var(--info);">
+            @if (connectingVia() === 'nfc') {
+              <div class="h-6 w-6 flex items-center justify-center"><div class="h-4 w-4 rounded-full border-2 animate-spin" style="border-color: rgba(99,102,241,0.3); border-top-color: var(--info);"></div></div>
+            } @else {
+              <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M4 4v5h5M4 15v5h5M15 4h5v5M15 20h5v-5" /></svg>
+            }
+          </div>
+          <div class="text-left flex-1">
+            <h3 class="font-medium text-fg-strong text-sm">NFC Tap</h3>
+            @if (connectingVia() === 'nfc') { <p class="text-xs" style="color: var(--info);">Hold your DPA near the phone…</p> }
+            @else if (!hasNfc()) { <p class="text-xs" style="color: var(--warning);">Android Chrome only. Not available here.</p> }
+            @else { <p class="text-xs text-fg-muted">Tap your DPA to an NFC reader.</p> }
+          </div>
+        </button>
       </div>
-      <div class="text-left flex-1">
-        <h3 class="font-semibold text-fg-strong">NFC Tap</h3>
-        @if (connectingVia() === 'nfc') { <p class="text-xs" style="color: var(--info);">Hold your DPA near the phone…</p> }
-        @else if (!hasNfc()) { <p class="text-xs" style="color: var(--warning);">Android Chrome only. Not available here.</p> }
-        @else { <p class="text-xs text-fg-muted">Tap your DPA to an NFC reader.</p> }
-      </div>
-    </button>
+    </div>
   </div>
 
   <!-- Error message -->
@@ -104,19 +150,15 @@
     </div>
   }
 
-  <div class="mt-8 grid w-full max-w-4xl gap-4 md:grid-cols-3 z-10">
-    <div class="surface px-4 py-3 text-left" style="border-color: rgba(34,197,94,0.2); background: rgba(34,197,94,0.05);">
-      <div class="eyebrow" style="color: var(--success);">On DPA SSID</div>
-      <p class="mt-2 text-xs leading-5 text-fg-muted">Authenticate, connect to the branded DPA Wi-Fi network, pull state directly from the device, then reveal the fan portal.</p>
-    </div>
-    <div class="surface px-4 py-3 text-left" style="border-color: rgba(56,189,248,0.2); background: rgba(56,189,248,0.05);">
-      <div class="eyebrow" style="color: #38bdf8;">On Same Home Wi-Fi</div>
-      <p class="mt-2 text-xs leading-5 text-fg-muted">Keep the phone and the DPA on the same LAN, then let the portal confirm the live device session before showing the dashboard. Chrome is recommended here.</p>
-    </div>
-    <div class="surface px-4 py-3 text-left" style="border-color: rgba(245,158,11,0.2); background: rgba(245,158,11,0.05);">
-      <div class="eyebrow" style="color: var(--warning);">Remote Only</div>
-      <p class="mt-2 text-xs leading-5 text-fg-muted">The fan dashboard stays locked until a live DPA is reachable. Remote account context can exist, but the device-authenticated experience does not reveal yet.</p>
-    </div>
+  <div class="mt-8 w-full max-w-sm z-10 space-y-2 text-left">
+    <details class="surface px-4 py-3">
+      <summary class="text-xs font-medium text-fg-muted cursor-pointer select-none">When to use each path</summary>
+      <div class="mt-3 space-y-3 text-xs leading-5 text-fg-muted">
+        <p><span class="text-fg-strong">On DPA SSID</span> — join the branded DPA Wi-Fi, then use Wi-Fi connect.</p>
+        <p><span class="text-fg-strong">Same home Wi-Fi</span> — phone and DPA on one LAN; Chrome recommended.</p>
+        <p><span class="text-fg-strong">Remote only</span> — dashboard stays locked until a live DPA is reachable.</p>
+      </div>
+    </details>
   </div>
 
   <div class="mt-8 z-10">
