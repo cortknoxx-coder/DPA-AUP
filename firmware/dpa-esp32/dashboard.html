@@ -2152,7 +2152,7 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
         <button class="np-btn" onclick="apiCmd('prev')">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6V6zm3.5 6 8.5 6V6l-8.5 6z"/></svg>
         </button>
-        <button class="np-btn np-play" id="npPlayBtn" onclick="apiCmd('toggle')">
+        <button class="np-btn np-play" id="npPlayBtn" onclick="togglePlayback()">
           <svg id="npPlayIcon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,3 20,12 6,21"/></svg>
           <svg id="npPauseIcon" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="5" y="3" width="4" height="18"/><rect x="15" y="3" width="4" height="18"/></svg>
         </button>
@@ -2197,7 +2197,7 @@ button:active, .pat-card:active, .eq-pill:active, .viz-mode-pill:active, .portal
         <button class="t-btn" onclick="apiCmd('prev')" aria-label="Previous">
           <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M6 6h2v12H6V6zm3.5 6 8.5 6V6l-8.5 6z"/></svg>
         </button>
-        <button class="t-btn t-play" id="playBtn" onclick="apiCmd('toggle')" aria-label="Play/Pause">
+        <button class="t-btn t-play" id="playBtn" onclick="togglePlayback()" aria-label="Play/Pause">
           <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6,3 20,12 6,21"/></svg>
           <svg id="pauseIcon" viewBox="0 0 24 24" fill="currentColor" stroke="none" style="display:none"><rect x="5" y="3" width="4" height="18"/><rect x="15" y="3" width="4" height="18"/></svg>
         </button>
@@ -4360,47 +4360,65 @@ function updateTrackListHighlight() {
   });
 }
 
-function playHomeAlbum() {
+function setText(id, value) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = value;
+}
+
+function setDisplay(id, value) {
+  var el = document.getElementById(id);
+  if (el) el.style.display = value;
+}
+
+/** Play/pause control: start a track when stopped; toggle only while actively playing. */
+function togglePlayback() {
   if (!S.tracks.length) return;
-  if (S.playing && S.trackIndex >= 0) {
+  if (S.playing) {
     apiCmd('toggle');
     return;
   }
-  playTrack(S.trackIndex >= 0 ? S.trackIndex : 0);
+  var idx = (S.trackIndex >= 0 && S.trackIndex < S.tracks.length) ? S.trackIndex : 0;
+  playTrack(idx);
+}
+
+function playHomeAlbum() {
+  togglePlayback();
 }
 
 function playTrack(idx) {
+  if (!S.tracks.length) return;
+  idx = Math.max(0, Math.min(idx|0, S.tracks.length - 1));
   S.trackIndex = idx;
   S.playing = true;
   S.posMs = 0;
-  // Instant visual feedback: highlight track + show play state
-  updateTrackListHighlight();
-  updateHomeTrackListHighlight();
-  document.body.classList.add('is-playing');
-  document.getElementById('playIcon').style.display = 'none';
-  document.getElementById('pauseIcon').style.display = 'block';
-  document.getElementById('npPlayIcon').style.display = 'none';
-  document.getElementById('npPauseIcon').style.display = 'block';
-  // Now-playing bar track title (instant)
-  var track = S.tracks[idx];
-  if (track) {
-    document.getElementById('npTitle').textContent = track.title;
-    document.getElementById('npArtist').textContent = track.artist;
-    document.getElementById('homeTitle').textContent = track.title;
-    document.getElementById('homeArtist').textContent = track.artist;
-    S.trackTitle = track.title;
-    S.trackArtist = track.artist;
-  }
-  var npBar = document.getElementById('nowPlayingBar');
-  if (npBar) npBar.style.display = 'flex';
-  document.documentElement.style.setProperty('--np-bar-height', '88px');
-  // Fire API call immediately (non-blocking)
+  // Fire API first so UI exceptions cannot block audio start
   fetch(API_BASE + '/api/track?i=' + idx).catch(function(){});
-  // Defer heavy work (hero cover, LED mirror, tint) to next frame
-  requestAnimationFrame(function() {
-    updatePlayState();
-    updateTrackInfo();
-  });
+  try {
+    updateTrackListHighlight();
+    updateHomeTrackListHighlight();
+    document.body.classList.add('is-playing');
+    setDisplay('playIcon', 'none');
+    setDisplay('pauseIcon', 'block');
+    setDisplay('npPlayIcon', 'none');
+    setDisplay('npPauseIcon', 'block');
+    var track = S.tracks[idx];
+    if (track) {
+      setText('npTitle', track.title);
+      setText('npArtist', track.artist || '');
+      setText('homeTitle', track.title);
+      setText('homeArtist', track.artist || '');
+      S.trackTitle = track.title;
+      S.trackArtist = track.artist;
+    }
+    var npBar = document.getElementById('nowPlayingBar');
+    if (npBar) npBar.style.display = 'flex';
+    document.documentElement.style.setProperty('--np-bar-height', '88px');
+    requestAnimationFrame(function() {
+      try { updatePlayState(); updateTrackInfo(); } catch (e) {}
+    });
+  } catch (e) {
+    console.warn('playTrack UI update failed', e);
+  }
 }
 
 function toggleHeart(idx) {
