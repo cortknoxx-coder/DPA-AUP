@@ -6,32 +6,83 @@ import { DeviceConnectionService } from '../../services/device-connection.servic
   selector: 'app-device-hud-overlay',
   standalone: true,
   imports: [CommonModule],
-  template: `
-    @if (showRestoreChip()) {
-      <button
-        type="button"
-        class="pointer-events-auto ml-auto inline-flex items-center gap-2 rounded-full border border-slate-800/80 bg-slate-950/92 px-3 py-2 text-xs font-semibold text-slate-200 shadow-xl shadow-black/30 backdrop-blur-xl"
-        (click)="restoreHud()"
-        aria-label="Restore device status">
-        <span class="h-2 w-2 rounded-full" [ngClass]="connectionDotClass()"></span>
-        Device Status
-      </button>
+  styles: [`
+    :host {
+      position: fixed;
+      top: 5.5rem;
+      right: 1rem;
+      z-index: 70;
+      width: min(calc(100vw - 2rem), 20rem);
+      pointer-events: none;
     }
 
-    @if (visible()) {
-      <aside
-        class="pointer-events-auto border border-slate-800/80 bg-slate-950/88 shadow-2xl shadow-black/30 backdrop-blur-xl"
-        [class.w-full]="!mobileCompact()"
-        [class.max-w-[19rem]]="!mobileCompact()"
-        [class.rounded-[1.35rem]]="!mobileCompact()"
-        [class.p-3.5]="!mobileCompact()"
-        [class.ml-auto]="mobileCompact()"
-        [class.w-auto]="mobileCompact()"
-        [class.max-w-max]="mobileCompact()"
-        [class.rounded-full]="mobileCompact()"
-        [class.px-3]="mobileCompact()"
-        [class.py-2]="mobileCompact()">
-        <div class="flex items-start justify-between gap-3">
+    .hud-shell {
+      pointer-events: none;
+      touch-action: none;
+      transition: transform 120ms ease;
+    }
+
+    .hud-shell.dragging {
+      transition: none;
+    }
+
+    .hud-shell > * {
+      pointer-events: auto;
+    }
+
+    .hud-drag-handle {
+      cursor: grab;
+      user-select: none;
+    }
+
+    .hud-shell.dragging .hud-drag-handle {
+      cursor: grabbing;
+    }
+
+    @media (max-width: 639px) {
+      :host {
+        top: auto;
+        right: 1rem;
+        bottom: 7rem;
+        width: auto;
+      }
+
+      .hud-shell {
+        transform: none !important;
+      }
+
+      .hud-drag-handle {
+        cursor: default;
+      }
+    }
+  `],
+  template: `
+    <div class="hud-shell" [class.dragging]="dragging()" [style.transform]="hudTransform()">
+      @if (showRestoreChip()) {
+        <button
+          type="button"
+          class="pointer-events-auto ml-auto inline-flex items-center gap-2 rounded-full border border-slate-800/80 bg-slate-950/92 px-3 py-2 text-xs font-semibold text-slate-200 shadow-xl shadow-black/30 backdrop-blur-xl"
+          (click)="restoreHud()"
+          aria-label="Restore device status">
+          <span class="h-2 w-2 rounded-full" [ngClass]="connectionDotClass()"></span>
+          Device Status
+        </button>
+      }
+
+      @if (visible()) {
+        <aside
+          class="pointer-events-auto border border-slate-800/80 bg-slate-950/88 shadow-2xl shadow-black/30 backdrop-blur-xl"
+          [class.w-full]="!mobileCompact()"
+          [class.max-w-[19rem]]="!mobileCompact()"
+          [class.rounded-[1.35rem]]="!mobileCompact()"
+          [class.p-3.5]="!mobileCompact()"
+          [class.ml-auto]="mobileCompact()"
+          [class.w-auto]="mobileCompact()"
+          [class.max-w-max]="mobileCompact()"
+          [class.rounded-full]="mobileCompact()"
+          [class.px-3]="mobileCompact()"
+          [class.py-2]="mobileCompact()">
+        <div class="hud-drag-handle flex items-start justify-between gap-3" (pointerdown)="startDrag($event)">
           <div>
             @if (mobileCompact()) {
               <div class="flex items-center gap-2">
@@ -129,19 +180,24 @@ import { DeviceConnectionService } from '../../services/device-connection.servic
             <p class="mt-1 text-[11px] leading-5 text-amber-100/90">{{ lastDisconnect() }}</p>
           </div>
         }
-      </aside>
-    }
+        </aside>
+      }
+    </div>
   `,
 })
 export class DeviceHudOverlayComponent {
   private connection = inject(DeviceConnectionService);
   private destroyRef = inject(DestroyRef);
+  private readonly storageKey = 'dpa-device-hud-position';
   private mobileMediaQuery =
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)') : null;
   readonly isSmallScreen = signal(this.mobileMediaQuery?.matches ?? false);
   collapsed = signal(this.mobileMediaQuery?.matches ?? false);
   dismissed = signal(false);
+  dragging = signal(false);
+  position = signal({ x: 0, y: 0 });
   private lastConnectionStatus: string | null = null;
+  private dragOrigin: { pointerId: number; startX: number; startY: number; originX: number; originY: number } | null = null;
 
   runtime = this.connection.deviceRuntime;
   message = computed(() => this.connection.connectionError() || this.connection.deviceRuntimeMessage());
@@ -158,8 +214,15 @@ export class DeviceHudOverlayComponent {
     return tokens[0] || '';
   });
   mobileCompact = computed(() => this.isSmallScreen() && this.collapsed());
+  hudTransform = computed(() => {
+    if (this.isSmallScreen()) return 'none';
+    const position = this.position();
+    return `translate3d(${position.x}px, ${position.y}px, 0)`;
+  });
 
   constructor() {
+    this.restorePosition();
+
     if (this.mobileMediaQuery) {
       const syncSmallScreen = (matches: boolean) => {
         this.isSmallScreen.set(matches);
@@ -227,5 +290,68 @@ export class DeviceHudOverlayComponent {
 
   restoreHud() {
     this.dismissed.set(false);
+  }
+
+  startDrag(event: PointerEvent) {
+    if (this.isSmallScreen() || (event.target as HTMLElement).closest('button')) return;
+    const current = this.position();
+    this.dragOrigin = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: current.x,
+      originY: current.y,
+    };
+    this.dragging.set(true);
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
+  }
+
+  private handlePointerMove = (event: PointerEvent) => {
+    if (!this.dragOrigin || event.pointerId !== this.dragOrigin.pointerId) return;
+    const x = this.dragOrigin.originX + event.clientX - this.dragOrigin.startX;
+    const y = this.dragOrigin.originY + event.clientY - this.dragOrigin.startY;
+    this.position.set(this.clampPosition(x, y));
+  };
+
+  private handlePointerUp = (event: PointerEvent) => {
+    if (!this.dragOrigin || event.pointerId !== this.dragOrigin.pointerId) return;
+    this.dragOrigin = null;
+    this.dragging.set(false);
+    this.persistPosition();
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
+  };
+
+  private clampPosition(x: number, y: number) {
+    if (typeof window === 'undefined') return { x, y };
+    const maxRight = 12;
+    const minLeft = -(window.innerWidth - 96);
+    const minTop = -72;
+    const maxBottom = window.innerHeight - 160;
+    return {
+      x: Math.min(maxRight, Math.max(minLeft, x)),
+      y: Math.min(maxBottom, Math.max(minTop, y)),
+    };
+  }
+
+  private restorePosition() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(this.storageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { x?: number; y?: number };
+      this.position.set(this.clampPosition(Number(parsed.x) || 0, Number(parsed.y) || 0));
+    } catch {
+      this.position.set({ x: 0, y: 0 });
+    }
+  }
+
+  private persistPosition() {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(this.storageKey, JSON.stringify(this.position()));
   }
 }

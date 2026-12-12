@@ -125,10 +125,8 @@
       [class.bottom-28]="hideArtistNav()"
       [class.bottom-6]="!hideArtistNav()">
       <app-device-notification-center />
-      @if (showFloatingHud()) {
-        <app-device-hud-overlay />
-      }
     </div>
+    <app-device-hud-overlay />
   }
 
   <dpa-toast-host />

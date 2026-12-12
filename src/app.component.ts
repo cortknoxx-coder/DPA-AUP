@@ -49,8 +49,6 @@ export class AppComponent {
     { initialValue: false }
   );
 
-  showFloatingHud = computed(() => this.showGlobalDeviceUi() && !this.isSmallScreen());
-
   userInitials = computed(() => {
     const name = this.userService.userProfile().name;
     if (!name) return '';
