@@ -9,7 +9,7 @@
         <div class="relative shrink-0">
           <img [src]="connectedAlbum()?.artworkUrl || defaultCover"
                (error)="handleAlbumArtworkError($event, connectedAlbum()?.artworkUrl)"
-               class="w-56 sm:w-64 lg:w-72 aspect-square rounded-2xl object-cover shadow-album-glow"
+               class="w-56 sm:w-64 lg:w-72 aspect-square rounded-2xl object-contain shadow-album-glow"
                style="background: var(--bg-elev);">
         </div>
 
@@ -76,7 +76,7 @@
         @for (album of lib.albums; track album.id) {
           <a [routerLink]="['/fan/app/album', album.id]" class="group">
             <div class="aspect-square rounded-xl overflow-hidden relative shadow-md transition-all duration-normal ease-emphasis group-hover:scale-[1.03] group-hover:shadow-album-glow" style="background: var(--bg-elev);">
-              <img [src]="album.artworkUrl || defaultCover" class="w-full h-full object-cover transition-transform duration-slow ease-emphasis group-hover:scale-105" (error)="handleAlbumArtworkError($event, album.artworkUrl)">
+              <img [src]="album.artworkUrl || defaultCover" class="w-full h-full object-contain transition-transform duration-slow ease-emphasis group-hover:scale-105" (error)="handleAlbumArtworkError($event, album.artworkUrl)">
               <div class="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-end p-3" style="background: linear-gradient(to top, rgba(0,0,0,0.65), transparent 50%);">
                 <div class="h-10 w-10 rounded-full flex items-center justify-center shadow-lg" style="background: var(--album-accent); color: #fff;">
                   <svg class="h-4 w-4 ml-0.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
