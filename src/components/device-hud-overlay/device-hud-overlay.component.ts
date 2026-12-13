@@ -200,7 +200,9 @@ export class DeviceHudOverlayComponent {
   private dragOrigin: { pointerId: number; startX: number; startY: number; originX: number; originY: number } | null = null;
 
   runtime = this.connection.deviceRuntime;
-  message = computed(() => this.connection.connectionError() || this.connection.deviceRuntimeMessage());
+  message = computed(() =>
+    this.connection.connectionStatusMessage() || this.connection.deviceRuntimeMessage()
+  );
   lastDisconnect = this.connection.lastDisconnectSummary;
   serial = computed(() => this.connection.deviceInfo()?.serial ?? '');
   compactSummary = computed(() => {
@@ -250,14 +252,14 @@ export class DeviceHudOverlayComponent {
   visible = computed(() => {
     return !this.dismissed() && (
       this.connection.connectionStatus() !== 'disconnected'
-      || !!this.connection.connectionError()
+      || !!this.connection.connectionStatusMessage()
     );
   });
 
   showRestoreChip = computed(() => {
     return this.dismissed() && (
       this.connection.connectionStatus() !== 'disconnected'
-      || !!this.connection.connectionError()
+      || !!this.connection.connectionStatusMessage()
     );
   });
 

@@ -51,9 +51,12 @@
                       @else { {{ connectionService.connectionSummary() }} }
                     </p>
                   </div>
-                  @if (connectionService.connectionError()) {
-                    <div class="mx-2 mb-2 rounded-md px-3 py-2 text-xs" style="background: var(--danger-soft); color: var(--danger); border: 1px solid rgba(251,113,133,0.3);">
-                      {{ connectionService.connectionError() }}
+                  @if (connectionService.connectionStatusMessage()) {
+                    <div class="mx-2 mb-2 rounded-md px-3 py-2 text-xs"
+                         [style.background]="connectionService.connectionError() ? 'var(--danger-soft)' : 'rgba(56,189,248,0.12)'"
+                         [style.color]="connectionService.connectionError() ? 'var(--danger)' : '#7dd3fc'"
+                         [style.border]="connectionService.connectionError() ? '1px solid rgba(251,113,133,0.3)' : '1px solid rgba(56,189,248,0.28)'">
+                      {{ connectionService.connectionStatusMessage() }}
                     </div>
                   }
                   <div class="space-y-0.5">

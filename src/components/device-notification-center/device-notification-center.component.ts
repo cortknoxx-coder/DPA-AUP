@@ -68,7 +68,13 @@ export class DeviceNotificationCenterComponent {
         }
       }
 
-      if (connectionError && connectionError !== this.lastConnectionError) {
+      // Terminal errors only. Retry progress lives on connectionProgress and must not
+      // spawn a new toast every ~5s (that looked like the whole portal restarting).
+      if (
+        connectionError &&
+        connectionError !== this.lastConnectionError &&
+        !connectionError.startsWith('Still trying to reach the DPA')
+      ) {
         this.push('error', 'Connection Alert', connectionError);
       }
 

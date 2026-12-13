@@ -65,7 +65,11 @@ export class DeviceConnectionService {
   connectionStatus = signal<ConnectionStatus>('disconnected');
   registrationStatus = signal<RegistrationStatus>('unregistered');
   connectionError = signal<string>('');
+  /** In-progress connect status (retries). Does not fire Connection Alert toasts. */
+  connectionProgress = signal<string>('');
   connectionBusy = signal<ConnectionAction | null>(null);
+  /** Prefer terminal error; fall back to quiet progress text for HUD/banners. */
+  connectionStatusMessage = computed(() => this.connectionError() || this.connectionProgress());
 
   // --- Device-Sourced State ---
   deviceInfo = signal<DpaDeviceInfo | null>(null);
@@ -485,47 +489,56 @@ export class DeviceConnectionService {
     options?: { silent?: boolean; retryUntilConnected?: boolean; maxAttempts?: number; retryDelayMs?: number; reason?: string }
   ): Promise<boolean> {
     this.connectionError.set('');
+    this.connectionProgress.set('');
     const retryUntilConnected = options?.retryUntilConnected ?? options?.silent !== true;
-    const maxAttempts = retryUntilConnected ? (options?.maxAttempts ?? (options?.silent ? 3 : 20)) : 1;
+    // Cap manual retries — 20× probe loops made the creator gate feel like a full UI restart every ~5s.
+    const maxAttempts = retryUntilConnected ? (options?.maxAttempts ?? (options?.silent ? 3 : 5)) : 1;
     const retryDelayMs = options?.retryDelayMs ?? 1500;
 
     this.recordConnectionEvent('connect_attempt', 'Starting WiFi connection attempt.', 'wifi');
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const success = await this.attemptWifiConnection(ip);
-      if (success) {
-        this.recordConnectionEvent(
-          attempt === 1 ? 'connect_success' : 'reconnect_success',
-          attempt === 1
-            ? 'WiFi connection established.'
-            : `WiFi connection recovered after ${attempt} attempts.`,
-          'wifi'
-        );
-        return true;
+    try {
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const success = await this.attemptWifiConnection(ip);
+        if (success) {
+          this.connectionProgress.set('');
+          this.recordConnectionEvent(
+            attempt === 1 ? 'connect_success' : 'reconnect_success',
+            attempt === 1
+              ? 'WiFi connection established.'
+              : `WiFi connection recovered after ${attempt} attempts.`,
+            'wifi'
+          );
+          return true;
+        }
+
+        if (attempt >= maxAttempts || !retryUntilConnected) {
+          break;
+        }
+
+        if (!options?.silent) {
+          // Progress only — keep connectionError empty so toasts/animations do not re-fire each attempt.
+          this.connectionProgress.set(
+            `Still trying to reach the DPA over WiFi. Attempt ${attempt + 1}/${maxAttempts}. Stay on the DPA network until the device answers.`
+          );
+        }
+        await this.sleep(retryDelayMs);
       }
 
-      if (attempt >= maxAttempts || !retryUntilConnected) {
-        break;
-      }
-
+      this.recordConnectionEvent(
+        'connect_failure',
+        `WiFi connection did not complete after ${maxAttempts} attempt${maxAttempts === 1 ? '' : 's'}.`,
+        'wifi'
+      );
       if (!options?.silent) {
-        const maxLabel = Number.isFinite(maxAttempts) ? ` ${attempt + 1}/${maxAttempts}` : '';
         this.connectionError.set(
-          `Still trying to reach the DPA over WiFi.${maxLabel ? ` Attempt${maxLabel}.` : ''} Stay on the DPA network until the device answers.`
+          'Could not reach DPA over WiFi. Join the DPA network (or same LAN), then retry Find Device / WiFi Direct.'
         );
       }
-      await this.sleep(retryDelayMs);
+      return false;
+    } finally {
+      this.connectionProgress.set('');
     }
-
-    this.recordConnectionEvent(
-      'connect_failure',
-      `WiFi connection did not complete after ${maxAttempts} attempt${maxAttempts === 1 ? '' : 's'}.`,
-      'wifi'
-    );
-    if (!options?.silent) {
-      this.connectionError.set('Could not reach DPA over WiFi. Stay on the DPA network and retry, or wait while the portal keeps searching.');
-    }
-    return false;
   }
 
   // --- NFC Tap (reads DUID, then connects via WiFi or BLE) ---
@@ -620,6 +633,7 @@ export class DeviceConnectionService {
     this.stopWifiStatusPolling();
 
     this.connectionStatus.set('disconnected');
+    this.connectionProgress.set('');
     if (expected) {
       this.connectionError.set('');
     }
