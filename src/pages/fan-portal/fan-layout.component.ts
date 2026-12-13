@@ -139,8 +139,14 @@ export class FanLayoutComponent {
   private advanceImageFallback(event: Event, candidates: string[]) {
     const target = event.target;
     if (!(target instanceof HTMLImageElement)) return;
+    const playing = this.connectionService.wifi.isDevicePlaying();
     const current = this.normalizeImageUrl(target.currentSrc || target.src);
-    const next = candidates.find((candidate) => this.normalizeImageUrl(candidate) !== current);
+    const next = candidates.find((candidate) => {
+      if (this.normalizeImageUrl(candidate) === current) return false;
+      // Never fall back onto live device art mid-play (SPI pops).
+      if (playing && this.connectionService.wifi.isLiveDeviceArtUrl(candidate)) return false;
+      return true;
+    });
     if (next) {
       target.src = next;
     }

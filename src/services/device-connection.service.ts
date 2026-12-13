@@ -1244,8 +1244,9 @@ export class DeviceConnectionService {
 
   private wifiStatusPollDelayMs(): number {
     const status = this.wifi.lastStatus();
-    // Soft-AP + SD playback: poll less often while playing, but stay responsive.
-    if (status?.player?.playing) return 20000;
+    // Bible: throttle background work during playback — soft-AP HTTP still
+    // steals cycles from I2S even when /api/status itself avoids SD opens.
+    if (this.wifi.isDevicePlaying(status) || status?.player?.playing) return 60000;
     if (this.isUploadBusy(status)) return 1500;
     if (status?.mcu?.lowMemory) return 8000;
     return 4000;
