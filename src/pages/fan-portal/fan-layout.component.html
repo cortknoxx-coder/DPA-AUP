@@ -112,13 +112,42 @@
       </div>
     </nav>
 
-    <!-- Page Content -->
-    <main class="flex-1 overflow-y-auto relative" [class]="mainPadBottom()">
-      <div class="px-4 sm:px-6 lg:px-10 py-6 lg:py-8 max-w-7xl mx-auto">
-        <app-device-runtime-banner />
-        <router-outlet></router-outlet>
-      </div>
-    </main>
+    <!-- Page column: status stays put, songs scroll under it -->
+    <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+      @if (connectionService.connectionStatus() !== 'disconnected') {
+        <div class="shrink-0 flex h-10 items-center gap-2 overflow-x-auto border-b px-4 sm:px-6 lg:px-10 text-[11px]"
+             style="border-color: var(--border-subtle); background: rgba(7,9,15,0.96);">
+          <span class="shrink-0 text-[10px] font-semibold uppercase tracking-[0.18em] text-fg-faint">Device Status</span>
+          <span class="h-1.5 w-1.5 shrink-0 rounded-full"
+                [class.bg-emerald-400]="connectionService.connectionStatus() === 'wifi'"
+                [class.bg-sky-400]="connectionService.connectionStatus() === 'bluetooth'"
+                [class.bg-teal-400]="connectionService.connectionStatus() === 'usb' && !connectionService.isSimulationMode()"
+                [class.bg-amber-400]="connectionService.isSimulationMode()"></span>
+          <span class="shrink-0 font-medium text-fg-strong">{{ connectionService.connectionTransportLabel() }}</span>
+          @if (connectionService.deviceInfo()?.serial) {
+            <span class="shrink-0 font-mono text-fg-faint">{{ connectionService.deviceInfo()?.serial }}</span>
+          }
+          @if (headerRuntime(); as runtime) {
+            @if (runtime.degradedReason || runtime.bootState === 'degraded' || runtime.sdState === 'error') {
+              <span class="chip chip-danger shrink-0">Degraded</span>
+            }
+            <span class="chip shrink-0">Boot {{ runtime.bootState }}</span>
+            <span class="chip shrink-0">Upload {{ runtime.uploadState }}</span>
+            <span class="chip shrink-0" [class.chip-danger]="runtime.sdState === 'error'">Storage {{ runtime.sdState }}</span>
+            <span class="chip shrink-0">HTTP {{ runtime.httpMode || 'full' }}</span>
+            @if (runtime.audioVerified) {
+              <span class="chip chip-success shrink-0">Audio Verified</span>
+            }
+          }
+        </div>
+      }
+      <main class="flex-1 overflow-y-auto relative" [class]="mainPadBottom()">
+        <div class="px-4 sm:px-6 lg:px-10 py-6 lg:py-8 max-w-7xl mx-auto">
+          <app-device-runtime-banner />
+          <router-outlet></router-outlet>
+        </div>
+      </main>
+    </div>
   </div>
 
   <!-- Global Player Bar — 3 zones: art+meta | transport+scrub | extras -->

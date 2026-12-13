@@ -138,7 +138,7 @@
           <div class="divide-y" style="border-color: var(--border-subtle);">
             @for (track of m.tracks; track track.trackId; let idx = $index) {
               <div
-                class="group grid grid-cols-[2rem_1fr_auto] sm:grid-cols-[2rem_1fr_4.5rem_3.5rem_2.5rem] items-center gap-3 px-4 sm:px-5 py-3 min-h-11 cursor-pointer transition-colors"
+                class="group grid grid-cols-[2rem_1fr_auto] sm:grid-cols-[2rem_1fr_4.5rem_3.5rem_2.5rem] items-center gap-3 px-3 sm:px-4 py-3 min-h-[4.25rem] cursor-pointer transition-colors"
                 [style.background]="playerService.currentTrack()?.id === track.trackId ? 'var(--album-accent-soft)' : ''"
                 [class.hover:bg-white/[0.025]]="playerService.currentTrack()?.id !== track.trackId"
                 (click)="playTrack(track)">
@@ -156,23 +156,19 @@
                 </div>
 
                 <div class="flex items-center gap-3 min-w-0">
-                  <div class="w-10 h-10 rounded-md overflow-hidden bg-elev shrink-0 hidden xs:block sm:block">
-                    <img [src]="trackArtUrls()[track.trackId] || albumCoverUrl()"
-                         class="w-full h-full object-contain"
+                  <div class="relative h-12 w-12 rounded-md overflow-hidden bg-elev shrink-0">
+                    <img [src]="trackArtUrls()[track.trackId] || albumCoverUrl() || defaultCover"
+                         class="h-full w-full object-cover"
                          (error)="handleTrackArtError($event, track.trackId)"
-                         loading="lazy">
+                         loading="lazy"
+                         alt="">
                   </div>
                   <div class="min-w-0 flex-1">
-                    <div class="text-sm font-medium leading-snug truncate transition-colors"
+                    <div class="text-sm font-semibold leading-snug truncate"
                          [style.color]="playerService.currentTrack()?.id === track.trackId ? 'var(--album-accent)' : 'var(--fg-strong)'">
                       {{ track.title }}
                     </div>
-                    <div class="mt-1.5 h-[3px] rounded-full overflow-hidden w-full max-w-[200px]" style="background: rgba(255,255,255,0.05);">
-                      <div class="h-full rounded-full transition-all duration-700 ease-out"
-                           [style.width.%]="getPopularity(track.trackId)"
-                           [style.background]="playerService.currentTrack()?.id === track.trackId ? 'var(--album-accent)' : 'rgba(255,255,255,0.2)'">
-                      </div>
-                    </div>
+                    <div class="mt-0.5 text-xs text-fg-faint truncate">{{ a.artistName }}</div>
                   </div>
                 </div>
 
@@ -199,8 +195,8 @@
       </section>
       }
 
-      <!-- Ingest stays below the song list so Tracks opens on the music. -->
       @if (ingestSummary(); as ingest) {
+        @if (ingest.totalFiles > 0 || ingest.activeSessions > 0) {
         <div class="surface p-5">
           <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -215,6 +211,7 @@
             <div class="surface-strong px-4 py-3"><div class="stat-label">Last Upload</div><div class="text-sm font-semibold text-fg-strong mt-1.5">{{ ingest.lastUploadedAt ? (ingest.lastUploadedAt | date:'medium') : 'None yet' }}</div></div>
           </div>
         </div>
+        }
       }
 
       <!-- Booklet -->

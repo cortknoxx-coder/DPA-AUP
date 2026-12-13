@@ -26,6 +26,7 @@ export class FanLayoutComponent {
   cartService = inject(CartService);
   private router = inject(Router);
   defaultCover = DEFAULT_COVER_DATA_URL;
+  headerRuntime = this.connectionService.deviceRuntime;
 
   sidebarOpen = signal(false);
   moreOpen = signal(false);

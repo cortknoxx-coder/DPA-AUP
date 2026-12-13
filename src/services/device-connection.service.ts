@@ -870,9 +870,11 @@ export class DeviceConnectionService {
     const coverPath = await this.wifi.resolveAvailableCoverArtPath();
     if (!coverPath) return undefined;
     try {
-      const response = await fetch(this.wifi.coverArtUrl(coverPath));
+      const response = await fetch(this.wifi.coverArtUrl(coverPath), { cache: 'no-store' });
       if (!response.ok) return undefined;
       const blob = await response.blob();
+      if (blob.size < 2048) return undefined;
+      if (blob.type && !blob.type.startsWith('image/')) return undefined;
       return await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onloadend = () => {

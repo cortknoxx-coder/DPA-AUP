@@ -430,11 +430,13 @@ export class DeviceWifiService {
       // coverArtUrl()'s play-safe empty return.
       const liveUrl = `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(coverPath)}&rev=${encodeURIComponent(this.assetCacheKey(coverPath))}`;
       const response = await fetch(liveUrl, {
-        cache: 'force-cache',
+        cache: 'no-store',
         signal: AbortSignal.timeout(4000),
       });
       if (!response.ok) return this.lastCoverDataUrl;
       const blob = await response.blob();
+      if (blob.size < 2048) return this.lastCoverDataUrl;
+      if (blob.type && !blob.type.startsWith('image/')) return this.lastCoverDataUrl;
       const dataUrl = await new Promise<string | null>((resolve) => {
         const reader = new FileReader();
         reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);

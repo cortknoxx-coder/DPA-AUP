@@ -11,6 +11,7 @@ import { CompiledAlbumViewComponent } from '../../components/compiled-album-view
 import { PrivateIngestSummary } from '../../services/private-ingest.service';
 import { PrivateIngestPublicService } from '../../services/private-ingest-public.service';
 import { applyAlbumAccent, resetAlbumAccent } from '../../design/tokens';
+import { isDurableArtworkUrl } from '../../services/device-content.utils';
 
 const FALLBACK_THEME: Theme = {
   albumColor: { primary: '#4f46e5', accent: '#06b6d4', background: '#020617' },
@@ -140,15 +141,15 @@ export class FanAlbumDetailComponent {
 
   /** Album cover URL from device (fallback for tracks without per-track art) */
   albumCoverUrl = computed(() => {
-    const albumId = this.id();
-    if (this.connectionService.connectionStatus() === 'wifi') {
-      const liveArtwork = this.connectionService.deviceLibrary()?.albums?.find((album) => album.id === albumId)?.artworkUrl
-        || this.connectedAlbum()?.artworkUrl
-        || this.connectionService.deviceLibrary()?.albums?.[0]?.artworkUrl
-        || '';
-      if (liveArtwork) return liveArtwork;
+    if (this.connectionService.connectionStatus() === 'wifi' && !this.wifi.isDevicePlaying()) {
+      const live = this.wifi.coverArtUrl('/art/cover.jpg');
+      if (live) return live;
     }
-    return this.albumMetadata()?.artworkUrl || '';
+    const stored = this.albumMetadata()?.artworkUrl || '';
+    if (isDurableArtworkUrl(stored) && !this.wifi.isLiveDeviceArtUrl(stored)) return stored;
+    const libraryArt = this.connectedAlbum()?.artworkUrl || '';
+    if (isDurableArtworkUrl(libraryArt) && !this.wifi.isLiveDeviceArtUrl(libraryArt)) return libraryArt;
+    return '';
   });
 
   constructor() {

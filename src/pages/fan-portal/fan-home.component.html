@@ -77,34 +77,48 @@
       </div>
     </section>
 
-    <!-- Tracks -->
+    <!-- Songs on the device -->
     @if (library(); as lib) {
       @if (lib.tracks.length > 0) {
         <section>
-          <div class="flex items-baseline justify-between gap-4 mb-4">
-            <h2 class="h-display-3">Tracks</h2>
-            <span class="text-xs font-mono text-fg-faint">{{ lib.tracks.length }}</span>
+          <div class="flex items-end justify-between gap-4 mb-3">
+            <div>
+              <div class="eyebrow">On this DPA</div>
+              <h2 class="h-display-3 mt-1">Songs</h2>
+            </div>
+            <span class="text-xs font-mono text-fg-faint tabular-nums">{{ lib.tracks.length }}</span>
           </div>
-          <div class="divide-y" style="border-color: var(--border-subtle); border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle);">
-            @for (track of lib.tracks; track track.id) {
+          <div class="surface overflow-hidden">
+            @for (track of lib.tracks; track track.id; let last = $last) {
               <button type="button"
                       (click)="playLibraryTrack(track)"
-                      class="w-full flex items-center gap-4 px-1 sm:px-2 py-3.5 text-left transition-colors hover:bg-white/[0.03] group">
-                <div class="w-7 text-center font-mono text-xs tabular-nums"
-                     [style.color]="isActiveTrack(track) ? 'var(--album-accent)' : 'var(--fg-faint)'">
+                      class="group w-full grid grid-cols-[2.75rem_1fr_auto] items-center gap-3 px-3 sm:px-4 py-2.5 text-left transition-colors hover:bg-white/[0.04]"
+                      [style.background]="isActiveTrack(track) ? 'var(--album-accent-soft)' : ''"
+                      [style.border-bottom]="last ? 'none' : '1px solid var(--border-subtle)'">
+                <span class="relative h-11 w-11 shrink-0">
+                  <img [src]="rowArt()"
+                       (error)="handleAlbumArtworkError($event, connectedAlbum()?.artworkUrl)"
+                       class="h-11 w-11 rounded-md object-cover"
+                       style="background: var(--bg-elev);"
+                       alt="">
+                  <span class="absolute inset-0 flex items-center justify-center rounded-md bg-black/50 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                    <svg class="h-4 w-4 ml-0.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  </span>
                   @if (isActiveTrack(track) && playerService.isPlaying()) {
-                    <span class="inline-block h-2 w-2 rounded-full animate-pulse" style="background: var(--album-accent);"></span>
-                  } @else {
-                    {{ track.trackNo }}
+                    <span class="absolute bottom-1 right-1 h-2 w-2 rounded-full" style="background: var(--album-accent); box-shadow: 0 0 8px var(--album-accent);"></span>
                   }
-                </div>
-                <div class="flex-1 min-w-0">
-                  <div class="text-sm font-medium truncate"
-                       [style.color]="isActiveTrack(track) ? 'var(--album-accent)' : 'var(--fg-strong)'">
+                </span>
+                <span class="min-w-0">
+                  <span class="block text-sm font-medium truncate"
+                        [style.color]="isActiveTrack(track) ? 'var(--album-accent)' : 'var(--fg-strong)'">
                     {{ track.title }}
-                  </div>
-                </div>
-                <div class="text-xs font-mono text-fg-faint shrink-0 tabular-nums">{{ formatTrackDuration(track.durationSec) }}</div>
+                  </span>
+                  <span class="mt-0.5 block text-xs text-fg-faint truncate">
+                    {{ track.trackNo }}
+                    @if (connectedAlbum()?.artistName) { · {{ connectedAlbum()?.artistName }} }
+                  </span>
+                </span>
+                <span class="text-xs font-mono text-fg-faint tabular-nums">{{ formatTrackDuration(track.durationSec) }}</span>
               </button>
             }
           </div>

@@ -7,14 +7,13 @@ import { ThemeModeService } from './services/theme-mode.service';
 import { filter } from 'rxjs/operators';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { map } from 'rxjs';
-import { DeviceHudOverlayComponent } from './components/device-hud-overlay/device-hud-overlay.component';
 import { DeviceNotificationCenterComponent } from './components/device-notification-center/device-notification-center.component';
 import { ToastHostComponent } from './design/components/toast-host.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, DeviceHudOverlayComponent, DeviceNotificationCenterComponent, ToastHostComponent],
+  imports: [RouterOutlet, RouterLink, DeviceNotificationCenterComponent, ToastHostComponent],
   templateUrl: './app.component.html'
 })
 export class AppComponent {

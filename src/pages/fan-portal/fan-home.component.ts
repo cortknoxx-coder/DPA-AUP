@@ -7,6 +7,7 @@ import { DataService } from '../../services/data.service';
 import { PlayerService } from '../../services/player.service';
 import { mergeCapsuleFeeds } from '../../services/device-content.utils';
 import { DEFAULT_COVER_DATA_URL } from '../../default-cover';
+import { isDurableArtworkUrl } from '../../services/device-content.utils';
 import { applyAlbumAccent, resetAlbumAccent } from '../../design/tokens';
 
 @Component({
@@ -33,10 +34,22 @@ export class FanHomeComponent {
   );
   latestCapsule = computed(() => this.capsules()?.[0]);
   nowPlaying = computed(() => this.playerService.currentTrack());
-  heroArt = computed(() => this.nowPlaying()?.coverUrl || this.connectedAlbum()?.artworkUrl || this.defaultCover);
+  heroArt = computed(() => this.coverArt(this.nowPlaying()?.coverUrl));
+  rowArt = computed(() => this.coverArt());
   private destroyRef = inject(DestroyRef);
 
   private lastAccentArtKey = '';
+
+  /** Device file while idle. Saved studio art while playing, so the art endpoint stays closed. */
+  private coverArt(preferred?: string): string {
+    if (this.connectionService.deviceHttpAvailable() && !this.connectionService.wifi.isDevicePlaying()) {
+      const live = this.connectionService.wifi.coverArtUrl('/art/cover.jpg');
+      if (live) return live;
+    }
+    const stored = preferred || this.connectedAlbum()?.artworkUrl || '';
+    if (isDurableArtworkUrl(stored) && !this.connectionService.wifi.isLiveDeviceArtUrl(stored)) return stored;
+    return this.defaultCover;
+  }
 
   constructor() {
     effect(() => {

@@ -26,8 +26,11 @@
         <div class="relative">
           <!-- DPA Device Mockup -->
           <div class="relative w-full aspect-[16/10] overflow-hidden" style="background: linear-gradient(135deg, #cbd5e1, #f1f5f9 40%, #94a3b8);">
-            <div class="absolute inset-0 h-[75%] overflow-hidden" style="background: var(--bg-elev); border-bottom: 1px solid rgba(0,0,0,0.2);">
-              <img [src]="album.artworkUrl || defaultCover" class="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500">
+            <div class="absolute inset-0 h-[75%] overflow-hidden flex items-center justify-center" style="background: var(--bg-elev); border-bottom: 1px solid rgba(0,0,0,0.2);">
+              <img [src]="coverFor(album)"
+                   (error)="onCoverError(album.albumId)"
+                   alt=""
+                   class="h-full w-auto max-w-full object-contain group-hover:scale-[1.03] transition-transform duration-500">
             </div>
             <div class="absolute bottom-0 left-0 right-0 h-[25%] px-4 flex items-center justify-end">
               <span class="text-[9px] font-mono font-bold tracking-widest" style="color: rgba(15,23,42,0.7);">DPA · AUDIO</span>

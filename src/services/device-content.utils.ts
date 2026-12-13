@@ -132,6 +132,22 @@ export function normalizeDeviceBookletPayload(raw: any): DeviceBookletPayload | 
   };
 }
 
+/**
+ * A real cover: an http(s) URL, or an image data URL of at least 2KB.
+ * Smaller data URLs are failed fetches (a flat color blob), not artwork.
+ */
+export function isDurableArtworkUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  if (!url.startsWith('data:')) return true;
+  if (!url.startsWith('data:image/')) return false;
+  const comma = url.indexOf(',');
+  const payload = comma >= 0 ? url.slice(comma + 1) : '';
+  const bytes = /;base64/i.test(url.slice(0, Math.max(comma, 0)))
+    ? Math.floor(payload.length * 3 / 4)
+    : payload.length;
+  return bytes >= 2048;
+}
+
 export function normalizeDeviceAlbumMetaPayload(raw: any): DeviceAlbumMetaPayload | null {
   if (!raw || typeof raw !== 'object') return null;
 
