@@ -1278,9 +1278,17 @@ export class DeviceConnectionService {
 
     try {
       const playing = this.wifi.isDevicePlaying();
+      // Bible — Tiny AP: while I2S is streaming, do NOT hit soft-AP at all.
+      // Status HTTP still steals CPU from the audio task and causes pops even
+      // when the handler itself avoids SD.open. Progress comes from local timer.
+      if (playing) {
+        this.wifiPollFailures = 0;
+        this.scheduleNextWifiStatusPoll();
+        return;
+      }
       const status = await this.wifi.getStatus({
-        maxAgeMs: playing ? 15000 : 4000,
-        timeoutMs: playing ? 2500 : 5000,
+        maxAgeMs: 4000,
+        timeoutMs: 5000,
       });
       this.wifiPollFailures = 0;
       this.wifiRecoveryActive.set(false);

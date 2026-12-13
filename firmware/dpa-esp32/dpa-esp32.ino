@@ -1727,8 +1727,9 @@ void loop() {
 
     // Keep captive DNS responsive, but avoid servicing it every loop while audio
     // is active to reduce tiny background CPU bursts during playback.
+    // Bible: throttle captive/WiFi/battery work during playback to cut audio spikes.
     static unsigned long lastCaptiveTick = 0;
-    const unsigned long captiveTickIntervalMs = g_audioPlaying ? 20UL : 0UL;
+    const unsigned long captiveTickIntervalMs = g_audioPlaying ? 250UL : 0UL;
     if (captiveTickIntervalMs == 0 || (millis() - lastCaptiveTick) >= captiveTickIntervalMs) {
       captiveTick();
       lastCaptiveTick = millis();

@@ -778,8 +778,8 @@ String buildStatusJson() {
       _coverBytesCached = 0;
       _coverBytesCheckedAt = millis();
       _coverRefreshKey = nextCoverRefreshKey;
-    } else if (g_playing && !coverWasUpdated) {
-      // freeze cache — no SD.open
+    } else if ((g_playing || g_audioPlaying) && !coverWasUpdated) {
+      // freeze cache — no SD.open (SPI shared with I2S = pops)
     } else if (
       coverWasUpdated ||
       _coverBytesCheckedAt == 0 ||

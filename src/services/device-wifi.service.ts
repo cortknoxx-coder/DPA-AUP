@@ -275,8 +275,9 @@ export class DeviceWifiService {
   }
 
   /** Mark playback active immediately so /api/art and library probes stay off the SD bus. */
-  markPlaybackQuiet(ms = 20000) {
+  markPlaybackQuiet(ms = 120000) {
     this.playbackQuietUntil = Date.now() + ms;
+    this.stopCloudAnalyticsRelay();
     const prev = this.lastStatus();
     if (!prev?.player) return;
     if (prev.player.playing === true) return;
@@ -290,12 +291,14 @@ export class DeviceWifiService {
   clearPlaybackQuiet() {
     this.playbackQuietUntil = 0;
     const prev = this.lastStatus();
-    if (!prev?.player || prev.player.playing !== true) return;
-    // Only clear optimistic bit; next status poll will confirm real state.
-    this.lastStatus.set({
-      ...prev,
-      player: { ...prev.player, playing: false },
-    });
+    if (prev?.player?.playing === true) {
+      this.lastStatus.set({
+        ...prev,
+        player: { ...prev.player, playing: false },
+      });
+    }
+    // Resume cloud relay only after playback stops.
+    this.startCloudAnalyticsRelay();
   }
 
   async getStatus(options?: { timeoutMs?: number; maxAgeMs?: number; forceRefresh?: boolean }): Promise<FirmwareStatus> {

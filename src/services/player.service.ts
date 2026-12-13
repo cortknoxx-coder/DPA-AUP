@@ -465,53 +465,11 @@ export class PlayerService {
   }
 
   startWifiPolling() {
+    // Bible — "The Tiny AP Being Treated Like a Big Web Server":
+    // ConnectionService already polls /api/status. A second player poll hammered
+    // the soft-AP during playback and caused SPI/I2S pops. Sync only from
+    // lastStatus() via the effect above + the local progress timer.
     this.stopWifiPolling();
-    // Connection service already polls status. Keep this spare poll very quiet while playing.
-    const tickMs = () => (this.isPlaying() ? 45000 : 8000);
-    const poll = async () => {
-      if (!this.canUseDeviceHttpControls()) {
-        this.stopWifiPolling();
-        return;
-      }
-      try {
-        const playing = this.isPlaying();
-        const status = await this.deviceService.wifi.getStatus({
-          maxAgeMs: playing ? 40000 : 5000,
-          timeoutMs: 2500,
-        });
-        if (!status?.player) return;
-
-        this.isPlaying.set(status.player.playing);
-        this.currentTime.set(Math.floor((status.player.posMs ?? 0) / 1000));
-        this.applyRemoteVolume(status.audio?.volume);
-
-        const duration = this.effectiveDuration();
-        if (duration > 0) {
-          this.progress.set(Math.min(100, (this.currentTime() / duration) * 100));
-        }
-
-        if (status.player.trackTitle && this.currentTrack()) {
-          const cur = this.currentTrack()!;
-          const fwTitle = status.player.trackTitle;
-          const fwPath = status.player.trackId || '';
-          const curPath = cur.blobId || '';
-          if (fwPath && curPath && fwPath !== curPath) {
-            this.currentTrack.set({ ...cur, title: fwTitle, blobId: fwPath });
-          }
-        }
-
-        if (!status.player.playing && this.isPlaying()) {
-          this.isPlaying.set(false);
-        }
-      } catch {
-        // network hiccup — keep polling
-      } finally {
-        if (this.wifiPollTimer !== null) {
-          this.wifiPollTimer = setTimeout(() => { void poll(); }, tickMs());
-        }
-      }
-    };
-    this.wifiPollTimer = setTimeout(() => { void poll(); }, 500);
   }
 
   private stopWifiPolling() {

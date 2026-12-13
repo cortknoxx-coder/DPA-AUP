@@ -109,6 +109,8 @@ export class ThemeEditorComponent implements OnDestroy {
         return;
       }
       if (this.form.dirty) return;
+      // Bible Tiny AP: never poll device HTTP while audio is playing.
+      if (this.connectionService.wifi.isDevicePlaying()) return;
       void this.pullDcnpFromDevice(false);
     }, 5000);
   }
