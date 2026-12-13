@@ -9,6 +9,7 @@
     "build": "ng build && node scripts/patch-dpa-internal-api-meta.mjs",
     "preview": "ng serve --configuration=production",
     "ingest:server": "node internal-ingest-api/server.mjs",
+    "bridge": "node internal-ingest-api/server.mjs",
     "deploy:vercel": "npx vercel deploy --prod",
     "soak:capsules-perks": "node scripts/capsule-perks-soak.mjs"
   },

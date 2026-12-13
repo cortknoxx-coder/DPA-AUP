@@ -486,7 +486,15 @@ export class DeviceConnectionService {
 
   async connectViaWifi(
     ip?: string,
-    options?: { silent?: boolean; retryUntilConnected?: boolean; maxAttempts?: number; retryDelayMs?: number; reason?: string }
+    options?: {
+      silent?: boolean;
+      retryUntilConnected?: boolean;
+      maxAttempts?: number;
+      retryDelayMs?: number;
+      reason?: string;
+      /** After WiFi fails, try the local USB-C / desktop helper (default: yes for manual connects). */
+      fallbackToUsb?: boolean;
+    }
   ): Promise<boolean> {
     this.connectionError.set('');
     this.connectionProgress.set('');
@@ -494,6 +502,7 @@ export class DeviceConnectionService {
     // Cap manual retries — 20× probe loops made the creator gate feel like a full UI restart every ~5s.
     const maxAttempts = retryUntilConnected ? (options?.maxAttempts ?? (options?.silent ? 3 : 5)) : 1;
     const retryDelayMs = options?.retryDelayMs ?? 1500;
+    const fallbackToUsb = options?.fallbackToUsb ?? options?.silent !== true;
 
     this.recordConnectionEvent('connect_attempt', 'Starting WiFi connection attempt.', 'wifi');
 
@@ -530,9 +539,26 @@ export class DeviceConnectionService {
         `WiFi connection did not complete after ${maxAttempts} attempt${maxAttempts === 1 ? '' : 's'}.`,
         'wifi'
       );
+
+      if (fallbackToUsb) {
+        if (!options?.silent) {
+          this.connectionProgress.set('WiFi failed — trying USB-C / desktop helper…');
+        }
+        const usbOk = await this.connectToBridge({ silent: true });
+        if (usbOk) {
+          this.connectionError.set('');
+          this.recordConnectionEvent(
+            'reconnect_success',
+            'Fell back to USB-C / desktop helper after WiFi failure.',
+            'usb'
+          );
+          return true;
+        }
+      }
+
       if (!options?.silent) {
         this.connectionError.set(
-          'Could not reach DPA over WiFi. Join the DPA network (or same LAN), then retry Find Device / WiFi Direct.'
+          'Could not reach DPA over WiFi. Join the DPA network (or same LAN), or start the USB helper (`npm run bridge`) and use USB-C Bridge.'
         );
       }
       return false;
@@ -553,15 +579,16 @@ export class DeviceConnectionService {
       return false;
     }
 
-    // NFC tag read succeeded — try WiFi first (device AP), then BLE fallback
-    const wifiOk = await this.connectViaWifi();
+    // NFC authenticated — WiFi first (with USB helper fallback), then BLE.
+    const wifiOk = await this.connectViaWifi(undefined, { fallbackToUsb: true, maxAttempts: 3 });
     if (wifiOk) return true;
 
-    // WiFi failed, try BLE
     const bleOk = await this.connectViaBle();
     if (bleOk) return true;
 
-    this.connectionError.set(`Found device ${duid} via NFC but could not connect. Join the DPA-Portal WiFi network and retry.`);
+    this.connectionError.set(
+      `Found device ${duid} via NFC but could not connect. Join the DPA WiFi, or run \`npm run bridge\` and use USB-C Bridge.`
+    );
     return false;
   }
 
@@ -1020,6 +1047,16 @@ export class DeviceConnectionService {
           this.recordConnectionEvent('reconnect_success', `Recovered WiFi after ${attempts} background attempt(s).`, 'wifi');
           this.connectionError.set('');
           return true;
+        }
+        // Every other miss, also try the local USB / desktop helper.
+        if (attempts % 2 === 0) {
+          const usbOk = await this.connectToBridge({ silent: true });
+          if (token !== this.wifiRecoveryToken) return false;
+          if (usbOk) {
+            this.recordConnectionEvent('reconnect_success', `Recovered over USB helper after ${attempts} attempt(s).`, 'usb');
+            this.connectionError.set('');
+            return true;
+          }
         }
         await this.sleep(2000);
       }

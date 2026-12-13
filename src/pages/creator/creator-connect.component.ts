@@ -170,7 +170,8 @@ export class CreatorConnectComponent {
   async connectWiFi() {
     this.connectingVia.set('wifi');
     try {
-      await this.deviceService.connectViaWifi();
+      // If browser WiFi/PNA fails, automatically try the local USB-C / desktop helper.
+      await this.deviceService.connectViaWifi(undefined, { fallbackToUsb: true });
     } finally {
       this.connectingVia.set(null);
     }

@@ -80,9 +80,11 @@ export class FanAuthComponent {
     this.connectingVia.set('wifi');
     this.wifiError.set(null);
     try {
-      const success = await this.deviceService.connectViaWifi();
+      const success = await this.deviceService.connectViaWifi(undefined, { fallbackToUsb: true });
       if (!success) {
-        this.wifiError.set('Could not reach the DPA. Join the DPA SSID or keep the phone and device on the same home WiFi, then retry in Chrome.');
+        this.wifiError.set(
+          'Could not reach the DPA over WiFi. Join the DPA SSID (or same home WiFi), or run `npm run bridge` on this computer and tap USB-C Bridge.'
+        );
       }
     } finally {
       this.connectingVia.set(null);
