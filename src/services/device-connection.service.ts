@@ -746,17 +746,23 @@ export class DeviceConnectionService {
 
   private async refreshWifiLibrary() {
     const existing = this.deviceLibrary();
-    // Mid-play refreshes steal the SD bus (pops) and were wiping artwork to "".
-    if (this.wifi.isDevicePlaying() && existing?.tracks?.length) {
+    // Mid-play refreshes steal the SD bus (pops) and were wiping artwork / track lists.
+    if (this.wifi.isDevicePlaying()) {
       return;
     }
 
     const tracks = await this.wifi.getDeviceTracks();
     const expectedTrackCount = Math.max(0, Number(this.wifi.lastStatus()?.storage?.trackCount || 0));
-    if (expectedTrackCount > 1 && tracks.length > 0 && tracks.length < expectedTrackCount) {
+    // Keep a fuller existing library if status trackCount is ahead of a partial list.
+    if (
+      tracks.length > 0
+      && expectedTrackCount > tracks.length
+      && (existing?.tracks?.length ?? 0) >= expectedTrackCount
+    ) {
       return;
     }
-    if (expectedTrackCount > 0 && tracks.length === 0) {
+    // Never replace a good library with an empty fetch.
+    if (tracks.length === 0) {
       return;
     }
     const duid = this.deviceInfo()?.serial ?? 'DPA';

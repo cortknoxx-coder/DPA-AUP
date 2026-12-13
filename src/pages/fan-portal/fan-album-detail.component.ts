@@ -71,13 +71,20 @@ export class FanAlbumDetailComponent {
     }
 
     const lib = this.connectionService.deviceLibrary();
-    const libAlbum = lib?.albums?.find(a => a.id === albumId);
-    if (libAlbum) {
+    const duid = this.deviceStatus()?.duid || this.connectionService.deviceInfo()?.serial || '';
+    const libAlbum = lib?.albums?.find(a => a.id === albumId)
+      || ((albumId === duid || albumId === connectedAlbum?.id) ? lib?.albums?.[0] : undefined);
+    if (libAlbum || (connectedAlbum && (albumId === connectedAlbum.id || albumId === duid))) {
+      const album = libAlbum || {
+        id: connectedAlbum!.id,
+        title: connectedAlbum!.title,
+        artworkUrl: connectedAlbum!.artworkUrl,
+      };
       return {
         id: '0',
-        albumId: libAlbum.id,
+        albumId: album.id,
         artistId: 'device',
-        title: deviceAlbum || libAlbum.title || connectedAlbum?.title || 'DPA Album',
+        title: deviceAlbum || album.title || connectedAlbum?.title || 'DPA Album',
         artistName: deviceArtist || connectedAlbum?.artistName || 'Artist',
         skuType: 'premium',
         status: 'ready',
@@ -88,7 +95,7 @@ export class FanAlbumDetailComponent {
         tracks: [],
         dcnpEvents: [],
         booklet: { credits: '', gallery: [], videos: [] },
-        artworkUrl: libAlbum.artworkUrl || connectedAlbum?.artworkUrl || '',
+        artworkUrl: album.artworkUrl || connectedAlbum?.artworkUrl || '',
       };
     }
     return null;
@@ -152,15 +159,15 @@ export class FanAlbumDetailComponent {
       void this.loadManifest(albumId, { showSkeleton: true });
     }, { allowSignalWrites: true });
 
-    // Soft live refresh when WiFi becomes available; keep current UI on screen.
+    // Soft live refresh when device HTTP is available; keep current UI on screen.
     effect(() => {
-      const conn = this.connectionService.connectionStatus();
       const albumId = this.id();
-      if (conn !== 'wifi') {
+      const httpReady = this.connectionService.deviceHttpAvailable();
+      if (!httpReady) {
         this.lastSoftWifiRefreshKey = '';
         return;
       }
-      const key = `${albumId}:wifi`;
+      const key = `${albumId}:http`;
       if (key === this.lastSoftWifiRefreshKey) return;
       this.lastSoftWifiRefreshKey = key;
       void this.loadManifest(albumId, { showSkeleton: false });
@@ -227,6 +234,8 @@ export class FanAlbumDetailComponent {
 
       if (this.connectionService.isSimulationMode()) {
         manifestData = this.createMockManifest(albumId);
+      } else       if (this.connectionService.deviceHttpAvailable()) {
+        manifestData = await this.createFirmwareManifest(albumId);
       } else if (this.connectionService.connectionStatus() === 'wifi') {
         manifestData = await this.createFirmwareManifest(albumId);
       } else {
@@ -234,6 +243,12 @@ export class FanAlbumDetailComponent {
       }
 
       if (generation !== this.loadGeneration) return;
+
+      // Never clobber a good track list with an empty mid-play refresh.
+      const prev = this.manifest();
+      if ((!manifestData.tracks?.length) && prev?.tracks?.length) {
+        return;
+      }
 
       this.manifest.set(manifestData);
 
@@ -286,8 +301,30 @@ export class FanAlbumDetailComponent {
   }
 
   private async createFirmwareManifest(albumId: string): Promise<Manifest> {
-    const tracks = await this.wifi.getDeviceTracks();
     const album = this.albumMetadata();
+    const previous = this.manifest();
+
+    // While playing, getDeviceTracks() returns [] on purpose (SD quiet). Keep the
+    // already-loaded track list so the album page does not flash to "0 tracks".
+    let tracks = this.wifi.isDevicePlaying() ? [] : await this.wifi.getDeviceTracks();
+    if (!tracks.length) {
+      const libTracks = this.connectionService.deviceLibrary()?.tracks || [];
+      if (libTracks.length) {
+        tracks = libTracks.map((t, i) => ({
+          index: Math.max(0, (t.trackNo || i + 1) - 1),
+          filename: t.blobId || '',
+          title: t.title,
+          sizeMB: 0,
+          plays: 0,
+          durationMs: Math.max(0, (t.durationSec || 0) * 1000),
+          format: (t.codec || '').includes('dpa') ? 'dpa' as const : 'wav' as const,
+        }));
+      }
+    }
+    if (!tracks.length && previous?.tracks?.length) {
+      return previous;
+    }
+
     const trackRefs = tracks.map((t, i) => ({
       trackId: `fw-${t.index}`,
       blobId: t.filename,
@@ -296,12 +333,14 @@ export class FanAlbumDetailComponent {
       trackNo: i + 1,
       durationSec: Math.max(0, Math.round(t.durationMs / 1000)),
     }));
-    this.firmwarePathByTrackId.set(
-      trackRefs.reduce((acc, t) => {
-        acc[t.trackId] = t.blobId;
-        return acc;
-      }, {} as Record<string, string>)
-    );
+    if (trackRefs.length) {
+      this.firmwarePathByTrackId.set(
+        trackRefs.reduce((acc, t) => {
+          acc[t.trackId] = t.blobId;
+          return acc;
+        }, {} as Record<string, string>)
+      );
+    }
     return {
       version: 1,
       albumId: album?.albumId || albumId,
@@ -438,6 +477,8 @@ export class FanAlbumDetailComponent {
 
   private async refreshAnalyticsFromDevice(m: Manifest) {
     try {
+      // Analytics hits SD — skip entirely while a track is playing.
+      if (this.wifi.isDevicePlaying()) return;
       const analytics = await this.wifi.getAnalytics();
       if (!analytics.length) {
         console.warn('[FanAlbum] Analytics returned empty — device may have no play history yet');

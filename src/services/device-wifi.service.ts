@@ -443,6 +443,10 @@ export class DeviceWifiService {
 
   /** Per-track artwork URL from device SD: /art/{stem}.jpg */
   trackArtUrl(trackFilename: string): string {
+    // Never point <img> at live /api/art while audio is playing — SD pops.
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl || '';
+    }
     const base = trackFilename.split('/').pop() || trackFilename;
     const stem = base.replace(/\.(wav|dpa|WAV|DPA)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'track';
     const path = `/art/${stem}.jpg`;
