@@ -380,13 +380,23 @@ export class DeviceWifiService {
     }
   }
 
+  /**
+   * Where <img> should read artwork. Play/status stay on the direct device IP
+   * (that path is pop-free). Artwork from localhost must stay same-origin
+   * (/dpa-api) or the browser shows a broken image instead of the cover.
+   */
+  private artworkDisplayRoot(): string {
+    if (IS_DEV_PROXY) return DEV_API_BASE;
+    return this.baseUrl;
+  }
+
   /** Public URL for device-hosted artwork (cache-busted). */
   coverArtUrl(path: string = '/art/cover.jpg'): string {
     // While playing, never mint a live /api/art URL — that opens SD and pops.
     if (this.isDevicePlaying()) {
       return this.lastCoverDataUrl || '';
     }
-    return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${encodeURIComponent(this.assetCacheKey(path))}`;
+    return `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(path)}&rev=${encodeURIComponent(this.assetCacheKey(path))}`;
   }
 
   /** Stable cover URL for UI — prefers cached data URL while playing (no SD). */
@@ -411,7 +421,7 @@ export class DeviceWifiService {
     try {
       // Always fetch the live device path here (idle only) — do not go through
       // coverArtUrl()'s play-safe empty return.
-      const liveUrl = `${this.baseUrl}/api/art?path=${encodeURIComponent(coverPath)}&rev=${encodeURIComponent(this.assetCacheKey(coverPath))}`;
+      const liveUrl = `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(coverPath)}&rev=${encodeURIComponent(this.assetCacheKey(coverPath))}`;
       const response = await fetch(liveUrl, {
         cache: 'force-cache',
         signal: AbortSignal.timeout(4000),
@@ -480,7 +490,7 @@ export class DeviceWifiService {
     const base = trackFilename.split('/').pop() || trackFilename;
     const stem = base.replace(/\.(wav|dpa|WAV|DPA)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'track';
     const path = `/art/${stem}.jpg`;
-    return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${this.assetCacheKey(path)}`;
+    return `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(path)}&rev=${this.assetCacheKey(path)}`;
   }
 
   trackArtCandidateUrls(trackFilename: string): string[] {
@@ -490,7 +500,7 @@ export class DeviceWifiService {
     const base = trackFilename.split('/').pop() || trackFilename;
     const stem = base.replace(/\.(wav|dpa|WAV|DPA)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'track';
     return ['jpg', 'png', 'webp'].map((ext) =>
-      `${this.baseUrl}/api/art?path=${encodeURIComponent(`/art/${stem}.${ext}`)}&rev=${this.assetCacheKey(`/art/${stem}.${ext}`)}`
+      `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(`/art/${stem}.${ext}`)}&rev=${this.assetCacheKey(`/art/${stem}.${ext}`)}`
     );
   }
 
