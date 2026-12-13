@@ -97,6 +97,8 @@ export class DeviceWifiService {
   private mainControlPlaneUnavailableUntil = 0;
   private hostedHelperAvailability: { ok: boolean; checkedAt: number } | null = null;
   private coverPathCache: { key: string; path: string | null; checkedAt: number } | null = null;
+  /** Last cover path that verified OK — never wipe this on a failed probe during play. */
+  private lastKnownGoodCoverPath: string | null = null;
   /** Locked after a successful probe so WiFi keeps using the plane that worked. */
   private activeControlBase: string | null = null;
   private activeUploadBase: string | null = null;
@@ -306,11 +308,16 @@ export class DeviceWifiService {
    */
   async verifyCoverArt(path: string = '/art/cover.jpg'): Promise<boolean> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    // Never poke art/SD existence checks while audio is playing — that pops.
+    if (this.isDevicePlaying()) {
+      if (this.lastKnownGoodCoverPath === normalizedPath) return true;
+      return (this.lastStatus()?.coverBytes ?? 0) > 0 || normalizedPath === '/art/cover.jpg';
+    }
     if (
       (this.mainControlPlaneDown() || this.isBrowserHostileReadUrl(`${this.baseUrl}/api/art-exists`)) &&
       (normalizedPath === '/art/cover.jpg' || normalizedPath === '/art/cover.png')
     ) {
-      return (this.lastStatus()?.coverBytes ?? 0) > 0;
+      return (this.lastStatus()?.coverBytes ?? 0) > 0 || !!this.lastKnownGoodCoverPath;
     }
     try {
       const existsUrl = `${this.baseUrl}/api/art-exists?path=${encodeURIComponent(normalizedPath)}`;
@@ -335,7 +342,8 @@ export class DeviceWifiService {
       });
       return response.ok || response.status === 206;
     } catch {
-      this.noteMainControlPlaneUnavailable();
+      // Art probe failures must not mark the whole control plane down —
+      // that forced :81 fallbacks and wiped cover URLs mid-playback.
       return false;
     }
   }
@@ -345,6 +353,14 @@ export class DeviceWifiService {
     return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${this.assetCacheKey(path)}`;
   }
 
+  /** Stable cover URL for UI — prefers last known good path, never blank mid-play. */
+  preferredCoverArtUrl(): string {
+    const path = this.lastKnownGoodCoverPath
+      || this.coverPathCache?.path
+      || '/art/cover.jpg';
+    return this.coverArtUrl(path);
+  }
+
   coverArtCandidateUrls(paths: string[] = ['/art/cover.jpg', '/art/cover.png']): string[] {
     return paths.map((path) => this.coverArtUrl(path));
   }
@@ -352,24 +368,29 @@ export class DeviceWifiService {
   async resolveAvailableCoverArtPath(paths: string[] = ['/art/cover.jpg', '/art/cover.png']): Promise<string | null> {
     const cacheKey = this.coverPathCacheKey();
     const status = this.lastStatus();
-    const ttlMs = status?.player?.playing ? 60000 : 10000;
+
+    // While playing: never re-probe SD for art. Keep what we already know.
+    if (this.isDevicePlaying(status)) {
+      return this.lastKnownGoodCoverPath || this.coverPathCache?.path || '/art/cover.jpg';
+    }
+
+    const ttlMs = 10000;
     if (this.coverPathCache && this.coverPathCache.key === cacheKey && (Date.now() - this.coverPathCache.checkedAt) < ttlMs) {
-      return this.coverPathCache.path;
+      return this.coverPathCache.path ?? this.lastKnownGoodCoverPath;
     }
 
-    if ((status?.coverBytes ?? 0) <= 0 && paths.every((path) => path === '/art/cover.jpg' || path === '/art/cover.png')) {
-      this.coverPathCache = { key: cacheKey, path: null, checkedAt: Date.now() };
-      return null;
-    }
-
+    // coverBytes==0 is not proof of no art (status can omit it). Still probe once when idle.
     for (const path of paths) {
       if (await this.verifyCoverArt(path)) {
+        this.lastKnownGoodCoverPath = path;
         this.coverPathCache = { key: cacheKey, path, checkedAt: Date.now() };
         return path;
       }
     }
-    this.coverPathCache = { key: cacheKey, path: null, checkedAt: Date.now() };
-    return null;
+    // Keep prior good path if a probe failed; only clear when we never had one.
+    const fallback = this.lastKnownGoodCoverPath;
+    this.coverPathCache = { key: cacheKey, path: fallback, checkedAt: Date.now() };
+    return fallback;
   }
 
   /** Per-track artwork URL from device SD: /art/{stem}.jpg */
@@ -752,12 +773,15 @@ export class DeviceWifiService {
 
   async getDeviceTracks(): Promise<DeviceTrack[]> {
     const expectedTrackCount = Math.max(0, Number(this.lastStatus()?.storage?.trackCount || 0));
+    // Never list tracks via :81 while audio is playing — SD bus contention = pops.
     const uploadRoot = this.uploadBaseUrl();
-    const roots = Array.from(new Set(
-      this.mainControlPlaneDown()
-        ? [uploadRoot, this.baseUrl]
-        : [this.baseUrl, uploadRoot]
-    ));
+    const roots = this.isDevicePlaying()
+      ? [this.baseUrl]
+      : Array.from(new Set(
+          this.mainControlPlaneDown()
+            ? [uploadRoot, this.baseUrl]
+            : [this.baseUrl, uploadRoot]
+        ));
     for (const root of roots) {
       try {
         const tracksUrl = `${root}/api/audio/tracks`;

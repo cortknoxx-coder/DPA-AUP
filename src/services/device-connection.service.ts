@@ -744,6 +744,12 @@ export class DeviceConnectionService {
   }
 
   private async refreshWifiLibrary() {
+    const existing = this.deviceLibrary();
+    // Mid-play refreshes steal the SD bus (pops) and were wiping artwork to "".
+    if (this.wifi.isDevicePlaying() && existing?.tracks?.length) {
+      return;
+    }
+
     const tracks = await this.wifi.getDeviceTracks();
     const expectedTrackCount = Math.max(0, Number(this.wifi.lastStatus()?.storage?.trackCount || 0));
     if (expectedTrackCount > 1 && tracks.length > 0 && tracks.length < expectedTrackCount) {
@@ -761,7 +767,9 @@ export class DeviceConnectionService {
       /^dpa-test/i.test(status?.duid || '') || /^test album$/i.test(rawAlbum);
     const albumTitle = (!placeholderAlbum && rawAlbum) || creatorAlbum?.title || 'DPA Album';
     const coverPath = await this.wifi.resolveAvailableCoverArtPath();
-    const albumArt = coverPath ? this.wifi.coverArtUrl(coverPath) : '';
+    const albumArt = coverPath
+      ? this.wifi.coverArtUrl(coverPath)
+      : (existing?.albums?.[0]?.artworkUrl || this.wifi.preferredCoverArtUrl());
     this.deviceLibrary.set({
       albums: [
         {
@@ -977,14 +985,16 @@ export class DeviceConnectionService {
     this.wifiHydrationPromise = (async () => {
       await new Promise((resolve) => setTimeout(resolve, 180));
       const playing = this.wifi.isDevicePlaying(status) || this.wifi.isDevicePlaying();
-      // Always hydrate library/metadata so Fan Portal is not blank if a track is
-      // already playing. Only defer theme push + analytics (extra SD/WiFi load).
+      // Hydrate library once; while playing, refreshWifiLibrary is a no-op if tracks exist
+      // so we do not re-hit SD (pops) or clear artwork.
       await this.refreshWifiLibrary();
-      await this.refreshDeviceCapsules();
-      await this.syncDeviceIntoDataService(status);
       if (!playing) {
+        await this.refreshDeviceCapsules();
+        await this.syncDeviceIntoDataService(status);
         await this.syncLedColorsFromCover(status);
         this.wifi.startCloudAnalyticsRelay();
+      } else {
+        await this.syncDeviceIntoDataService(status);
       }
       void this.cloudCheckIn(status);
     })().finally(() => {

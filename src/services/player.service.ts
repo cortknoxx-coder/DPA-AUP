@@ -156,7 +156,9 @@ export class PlayerService {
       || (!!title && t.title === title)
     );
     const albumMeta = lib?.albums?.[0];
-    const cover = albumMeta?.artworkUrl || DEFAULT_COVER_DATA_URL;
+    const cover = albumMeta?.artworkUrl
+      || this.deviceService.wifi.preferredCoverArtUrl()
+      || DEFAULT_COVER_DATA_URL;
     const durationSec = match?.durationSec
       || Math.max(1, Math.round((status.player?.durationMs || 0) / 1000));
 
