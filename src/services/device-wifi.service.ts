@@ -24,6 +24,7 @@ import {
   normalizeDeviceCapsuleRecord,
 } from './device-content.utils';
 import {
+  DPA_LOCAL_HELPER_ORIGIN,
   readDeviceTunnelOverride,
   readDeviceUploadTunnelOverride,
 } from '../dpa-device-http';
@@ -33,12 +34,15 @@ import { CryptoService } from './crypto.service';
 const DEFAULT_DEVICE_IP = '192.168.4.1';
 const DEVICE_IP_KEY = 'dpa_device_ip';
 
-// When running on localhost (ng serve), route through Angular dev-server proxy
-// to bypass Chrome Private Network Access / CORS blocks to the device LAN IP.
+// When running on localhost, prefer same-origin `/dpa-api` (ng serve proxy).
+// If that proxy is missing (e.g. IDE preview on :63351), fall through to the
+// local USB/desktop helper's `/device-api` — same path USB-C Bridge already uses.
 const IS_DEV_PROXY = typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 const DEV_API_BASE = '/dpa-api';       // proxied → http://192.168.4.1/api
 const DEV_UPLOAD_BASE = '/dpa-upload'; // proxied → http://192.168.4.1:81
+const HELPER_API_BASE = `${DPA_LOCAL_HELPER_ORIGIN}/device-api`;
+const HELPER_UPLOAD_BASE = `${DPA_LOCAL_HELPER_ORIGIN}/device-upload`;
 const STATUS_CACHE_WINDOW_MS = 2500;
 const STATUS_RATE_LIMIT_BACKOFF_MS = 5000;
 const STATUS_STALE_FALLBACK_MS = 12000;
@@ -93,6 +97,9 @@ export class DeviceWifiService {
   private mainControlPlaneUnavailableUntil = 0;
   private hostedHelperAvailability: { ok: boolean; checkedAt: number } | null = null;
   private coverPathCache: { key: string; path: string | null; checkedAt: number } | null = null;
+  /** Locked after a successful probe so WiFi keeps using the plane that worked. */
+  private activeControlBase: string | null = null;
+  private activeUploadBase: string | null = null;
 
   isConnected = signal(false);
   lastStatus = signal<FirmwareStatus | null>(null);
@@ -119,11 +126,58 @@ export class DeviceWifiService {
   }
 
   private computeDeviceHttpRoot(ipOverride?: string): string {
-    if (IS_DEV_PROXY) return DEV_API_BASE;
+    if (this.activeControlBase) return this.activeControlBase;
     const tunnel = readDeviceTunnelOverride();
     if (tunnel) return tunnel.replace(/\/$/, '');
+    if (IS_DEV_PROXY) return DEV_API_BASE;
     const ip = ipOverride ?? this.deviceIp();
     return `http://${ip}`;
+  }
+
+  /** Control + upload roots to try, in priority order. */
+  private candidateControlPlanes(ip: string): Array<{ control: string; upload: string; label: string }> {
+    const planes: Array<{ control: string; upload: string; label: string }> = [];
+    const tunnel = readDeviceTunnelOverride();
+    const uploadTunnel = readDeviceUploadTunnelOverride();
+
+    if (tunnel) {
+      planes.push({
+        control: tunnel.replace(/\/$/, ''),
+        upload: (uploadTunnel || tunnel).replace(/\/$/, ''),
+        label: 'tunnel',
+      });
+    }
+
+    if (IS_DEV_PROXY) {
+      planes.push({ control: DEV_API_BASE, upload: DEV_UPLOAD_BASE, label: 'dev-proxy' });
+      // IDE preview ports (e.g. :63351) often lack /dpa-api — helper still reaches the DPA.
+      planes.push({ control: HELPER_API_BASE, upload: HELPER_UPLOAD_BASE, label: 'local-helper' });
+    }
+
+    planes.push({
+      control: `http://${ip}`,
+      upload: `http://${ip}:81`,
+      label: 'direct',
+    });
+
+    // De-dupe by control root
+    const seen = new Set<string>();
+    return planes.filter((plane) => {
+      if (seen.has(plane.control)) return false;
+      seen.add(plane.control);
+      return true;
+    });
+  }
+
+  private lockControlPlane(control: string, upload: string) {
+    this.activeControlBase = control;
+    this.activeUploadBase = upload;
+    this.baseUrl = control;
+  }
+
+  private clearControlPlaneLock() {
+    this.activeControlBase = null;
+    this.activeUploadBase = null;
   }
 
   async hostedHelperReady(timeoutMs = 1200): Promise<boolean> {
@@ -146,14 +200,20 @@ export class DeviceWifiService {
       localStorage.setItem(DEVICE_IP_KEY, ip);
     }
     const resolvedIp = ip ?? this.deviceIp();
-    this.baseUrl = this.computeDeviceHttpRoot(resolvedIp);
+    this.clearControlPlaneLock();
 
-    const status = await this.fetchStatusJson(3500, { forceRefresh: true, maxAgeMs: 0 });
-    if (status) {
-      this.syncStatusSignals(status);
-      return true;
+    for (const plane of this.candidateControlPlanes(resolvedIp)) {
+      this.lockControlPlane(plane.control, plane.upload);
+      const status = await this.fetchStatusJson(3500, { forceRefresh: true, maxAgeMs: 0 });
+      if (status) {
+        this.syncStatusSignals(status);
+        console.log(`[WiFi] Connected via ${plane.label} (${plane.control})`);
+        return true;
+      }
     }
 
+    this.clearControlPlaneLock();
+    this.baseUrl = this.computeDeviceHttpRoot(resolvedIp);
     this.isConnected.set(false);
     if (!ip) {
       const recovered = await this.reprobeAfterTransientFailure();
@@ -1196,6 +1256,7 @@ export class DeviceWifiService {
 
   disconnect(): void {
     this.stopCloudAnalyticsRelay();
+    this.clearControlPlaneLock();
     this.isConnected.set(false);
     this.lastStatus.set(null);
     this.staConnected.set(false);
@@ -1385,7 +1446,9 @@ export class DeviceWifiService {
   }
 
   private uploadBaseUrl(): string {
-    if (IS_DEV_PROXY) return DEV_UPLOAD_BASE;
+    if (this.activeUploadBase) return this.activeUploadBase;
+    if (IS_DEV_PROXY && this.baseUrl === DEV_API_BASE) return DEV_UPLOAD_BASE;
+    if (this.baseUrl === HELPER_API_BASE) return HELPER_UPLOAD_BASE;
     const uploadTunnel = readDeviceUploadTunnelOverride();
     // Hosted HTTPS can use a direct HTTPS upload tunnel to bypass
     // Vercel request-body limits for large device transfers.
@@ -1400,6 +1463,7 @@ export class DeviceWifiService {
         /* fall through */
       }
     }
+    if (this.baseUrl.startsWith('/')) return DEV_UPLOAD_BASE;
     const host = this.baseUrl.replace(/^https?:\/\//, '').replace(/[:/].*$/, '');
     return `http://${host}:81`;
   }
