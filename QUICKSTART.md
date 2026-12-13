@@ -89,6 +89,9 @@ Then:
 2. Hard-refresh the page (`Cmd+Shift+R`)
 3. Join the DPA WiFi on your Mac if you are not already on it
 4. In the portal, tap **WiFi Direct**
+5. In the browser console, confirm `Connected via direct (http://192.168.4.1)`
+
+Playback must use that direct IP, the same path as the on-device page. The dev proxy (`/dpa-api`) adds a hop that pops the audio. The on-device dashboard at **http://192.168.4.1** is the clean reference if the portal ever sounds wrong.
 
 Leave that terminal window open while you use the portal. Stop it later with `Ctrl+C`.
 
@@ -142,3 +145,5 @@ pio device monitor -p /dev/cu.usbmodem101 -b 115200
 | Flash fails with "no serial data" | Wrong port — run `ls /dev/ttyACM*` and use the correct one |
 | `npm install` fails | Try `npm install --legacy-peer-deps` |
 | Build too big for flash | Already fixed — custom partition at 31.5% usage |
+| Pops/clicks in the portal, clean on `192.168.4.1` | Portal must connect **direct** to the device IP, not `/dpa-api`. Pull this branch, restart `npm run dev`, hard-refresh, reconnect. Console should say `Connected via direct`. Do not fetch cover art off SD at the moment play starts. |
+| Studio tracks show 0 / DEGRADED after play | Power-cycle the DPA. Do not auto-remount SD from the portal during boot. Empty SD status must not wipe the album track list. |
