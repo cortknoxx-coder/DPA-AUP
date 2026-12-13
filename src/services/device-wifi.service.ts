@@ -269,9 +269,10 @@ export class DeviceWifiService {
   async getStatus(options?: { timeoutMs?: number; maxAgeMs?: number; forceRefresh?: boolean }): Promise<FirmwareStatus> {
     const playing = this.isDevicePlaying();
     const status = await this.fetchStatusJson(options?.timeoutMs ?? 5000, {
-      // While playing, prefer a long cache so soft-AP/SD are not hammered into underruns.
-      maxAgeMs: options?.maxAgeMs ?? (playing ? 20000 : STATUS_CACHE_WINDOW_MS),
-      forceRefresh: playing ? false : options?.forceRefresh,
+      // While playing, reuse status a bit longer so soft-AP is not hammered — but never
+      // block an explicit forceRefresh (connect / manual sync still need a live read).
+      maxAgeMs: options?.maxAgeMs ?? (playing ? 12000 : STATUS_CACHE_WINDOW_MS),
+      forceRefresh: options?.forceRefresh,
       preferUploadPlane: playing ? false : undefined,
     });
     if (!status) {

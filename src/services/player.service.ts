@@ -41,9 +41,12 @@ export class PlayerService {
   private volumeSendTimer: ReturnType<typeof setTimeout> | null = null;
   /** Ignore remote volume while the user is dragging / recently adjusted the slider. */
   private volumeHoldUntil = 0;
+  /** Ignore remote play/pause briefly after a local transport command. */
+  private playbackHoldUntil = 0;
   private readonly SNIPPET_LIMIT = 30; // seconds
   private readonly VOLUME_HOLD_MS = 3000;
   private readonly VOLUME_DEBOUNCE_MS = 300;
+  private readonly PLAYBACK_HOLD_MS = 4000;
 
   private canUseDeviceHttpControls(connection = this.deviceService.connectionStatus()): boolean {
     return connection === 'wifi'
@@ -93,14 +96,29 @@ export class PlayerService {
       const status = this.deviceService.wifi.lastStatus();
       if (!status || !this.canUseDeviceHttpControls()) return;
 
-      this.isPlaying.set(status.player.playing);
-      this.currentTime.set(Math.floor(status.player.posMs / 1000));
+      const remotePlaying = status.player?.playing === true;
+      if (Date.now() >= this.playbackHoldUntil) {
+        this.isPlaying.set(remotePlaying);
+      } else if (remotePlaying) {
+        this.isPlaying.set(true);
+      }
+      // Don't yank the scrubber backward on a stale status packet mid-hold.
+      if (Date.now() >= this.playbackHoldUntil || remotePlaying) {
+        const remoteSec = Math.floor((status.player?.posMs ?? 0) / 1000);
+        if (remoteSec >= this.currentTime() || !this.isPlaying()) {
+          this.currentTime.set(remoteSec);
+        }
+      }
       this.applyRemoteVolume(status.audio?.volume);
       const duration = this.effectiveDuration();
       if (duration > 0) {
         this.progress.set((this.currentTime() / duration) * 100);
       }
     });
+  }
+
+  private markLocalPlaybackCommand() {
+    this.playbackHoldUntil = Date.now() + this.PLAYBACK_HOLD_MS;
   }
 
   setQueueFromManifest(manifest: Manifest, albumInfo: { artist: string, title: string }) {
@@ -136,18 +154,30 @@ export class PlayerService {
     }
 
     if (this.canUseDeviceHttpControls(conn)) {
+      this.markLocalPlaybackCommand();
       if (track) {
         this.currentTrack.set(track);
         this.progress.set(0);
         this.currentTime.set(0);
-        // Prefer indexed track selection for direct firmware WiFi playback.
-        const idx = this.queue().findIndex(t => t.id === track.id);
-        if (idx >= 0) {
-          await this.deviceService.wifi.selectTrack(idx);
-          this.isPlaying.set(true);
-          this.startTimer();
-          return;
+        // Prefer path-based play (blobId / firmware file) — index select can miss
+        // after library reshuffles and was a common Fan Portal “wrong track” path.
+        const filePath = track.blobId || '';
+        let started = false;
+        if (filePath.includes('/') || /\.(wav|dpa)$/i.test(filePath)) {
+          started = await this.deviceService.wifi.playFile(filePath);
         }
+        if (!started) {
+          const idx = this.queue().findIndex(t => t.id === track.id);
+          if (idx >= 0) {
+            started = await this.deviceService.wifi.selectTrack(idx);
+          }
+        }
+        if (!started) {
+          await this.deviceService.wifi.sendCommand(BLE_CMD.PLAY);
+        }
+        this.isPlaying.set(true);
+        this.startTimer();
+        return;
       }
       await this.deviceService.wifi.sendCommand(BLE_CMD.PLAY);
       this.isPlaying.set(true);
@@ -214,6 +244,7 @@ export class PlayerService {
 
   pause() {
     const conn = this.deviceService.connectionStatus();
+    this.markLocalPlaybackCommand();
     if (conn === 'bluetooth') {
       this.deviceService.ble.sendCommand(BLE_CMD.PAUSE);
     } else if (this.canUseDeviceHttpControls(conn)) {
@@ -227,6 +258,7 @@ export class PlayerService {
 
   stop() {
     const conn = this.deviceService.connectionStatus();
+    this.markLocalPlaybackCommand();
     if (this.canUseDeviceHttpControls(conn)) {
       void this.deviceService.wifi.stopPlayback();
     }

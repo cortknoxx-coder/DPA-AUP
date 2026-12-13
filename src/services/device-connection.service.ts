@@ -976,17 +976,17 @@ export class DeviceConnectionService {
 
     this.wifiHydrationPromise = (async () => {
       await new Promise((resolve) => setTimeout(resolve, 180));
-      // If the fan started playback, skip heavy SD/theme pulls until idle.
-      if (this.wifi.isDevicePlaying()) {
-        void this.cloudCheckIn(status);
-        return;
-      }
+      const playing = this.wifi.isDevicePlaying(status) || this.wifi.isDevicePlaying();
+      // Always hydrate library/metadata so Fan Portal is not blank if a track is
+      // already playing. Only defer theme push + analytics (extra SD/WiFi load).
       await this.refreshWifiLibrary();
       await this.refreshDeviceCapsules();
       await this.syncDeviceIntoDataService(status);
-      await this.syncLedColorsFromCover(status);
+      if (!playing) {
+        await this.syncLedColorsFromCover(status);
+        this.wifi.startCloudAnalyticsRelay();
+      }
       void this.cloudCheckIn(status);
-      this.wifi.startCloudAnalyticsRelay();
     })().finally(() => {
       this.wifiHydrationPromise = null;
     });
@@ -1196,11 +1196,11 @@ export class DeviceConnectionService {
 
   private wifiStatusPollDelayMs(): number {
     const status = this.wifi.lastStatus();
-    // Soft-AP + SD playback: keep HTTP almost idle while a track is playing.
-    if (status?.player?.playing) return 45000;
+    // Soft-AP + SD playback: poll less often while playing, but stay responsive.
+    if (status?.player?.playing) return 20000;
     if (this.isUploadBusy(status)) return 1500;
     if (status?.mcu?.lowMemory) return 8000;
-    return 5000;
+    return 4000;
   }
 
   private shouldPollHttpDeviceStatus(): boolean {
@@ -1230,7 +1230,7 @@ export class DeviceConnectionService {
     try {
       const playing = this.wifi.isDevicePlaying();
       const status = await this.wifi.getStatus({
-        maxAgeMs: playing ? 40000 : 4000,
+        maxAgeMs: playing ? 15000 : 4000,
         timeoutMs: playing ? 2500 : 5000,
       });
       this.wifiPollFailures = 0;
@@ -1239,8 +1239,8 @@ export class DeviceConnectionService {
       this.updateDeviceInfoFromStatus(status);
 
       const uploadBusy = this.isUploadBusy(status);
-      // Never refresh library/capsules/art while audio is playing — those SD reads pop.
-      if (!playing && ((this.lastUploadBusy && !uploadBusy) || !this.deviceLibrary())) {
+      // Avoid extra SD library sweeps while playing unless we have no library yet.
+      if ((!playing && this.lastUploadBusy && !uploadBusy) || !this.deviceLibrary()) {
         await this.runPostUploadRecovery(status);
       }
       this.lastUploadBusy = uploadBusy;

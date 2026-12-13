@@ -345,19 +345,7 @@ export class FanAlbumDetailComponent {
       coverUrl,
       blobId: track.blobId
     };
-    const conn = this.connectionService.connectionStatus();
-    if (conn === 'wifi') {
-      const path = this.firmwarePathByTrackId()[track.trackId] || track.blobId;
-      this.wifi.playFile(path).then(ok => {
-        if (ok) {
-          this.playerService.currentTrack.set(playerTrack);
-          this.playerService.isPlaying.set(true);
-          this.playerService.currentTime.set(0);
-          this.playerService.progress.set(0);
-        }
-      });
-      return;
-    }
+    // Always go through PlayerService so WiFi/USB helper, timer, and volume hold stay in sync.
     this.playerService.play(playerTrack);
   }
 
