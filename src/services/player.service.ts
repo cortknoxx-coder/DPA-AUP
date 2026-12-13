@@ -4,7 +4,7 @@ import { DeviceConnectionService } from './device-connection.service';
 import { DeviceBridgeService } from './device-bridge.service';
 import { CryptoService } from './crypto.service';
 import { BLE_CMD } from './device-ble.service';
-import { Manifest, TrackRef } from '../types';
+import { FirmwareStatus, Manifest, TrackRef } from '../types';
 import { DEFAULT_COVER_DATA_URL } from '../default-cover';
 
 export interface PlayerTrack {
@@ -96,6 +96,12 @@ export class PlayerService {
       const status = this.deviceService.wifi.lastStatus();
       if (!status || !this.canUseDeviceHttpControls()) return;
 
+      // Device already playing when Fan Portal connects → show now-playing bar.
+      if (status.player?.playing === true && !this.currentTrack()) {
+        this.adoptDeviceNowPlaying(status);
+        return;
+      }
+
       const remotePlaying = status.player?.playing === true;
       if (Date.now() >= this.playbackHoldUntil) {
         this.isPlaying.set(remotePlaying);
@@ -114,7 +120,79 @@ export class PlayerService {
       if (duration > 0) {
         this.progress.set((this.currentTime() / duration) * 100);
       }
+
+      // Keep title/path fresh if device moved to another track.
+      if (remotePlaying && this.currentTrack()) {
+        const fwTitle = status.player?.trackTitle || '';
+        const fwPath = status.player?.trackId || '';
+        const cur = this.currentTrack()!;
+        if (fwPath && cur.blobId && fwPath !== cur.blobId) {
+          this.adoptDeviceNowPlaying(status);
+        } else if (fwTitle && fwTitle !== cur.title) {
+          this.currentTrack.set({ ...cur, title: fwTitle, blobId: fwPath || cur.blobId });
+        }
+      }
     });
+
+    // Library may arrive after status — retry adopt once tracks exist.
+    effect(() => {
+      const lib = this.deviceService.deviceLibrary();
+      const status = this.deviceService.wifi.lastStatus();
+      if (!lib?.tracks?.length || !status?.player?.playing || this.currentTrack()) return;
+      if (!this.canUseDeviceHttpControls()) return;
+      this.adoptDeviceNowPlaying(status);
+    });
+  }
+
+  /** Populate the Fan player bar from firmware status (already-playing connect). */
+  adoptDeviceNowPlaying(status: FirmwareStatus) {
+    const path = (status.player?.trackId || '').trim();
+    const title = (status.player?.trackTitle || status.player?.nowPlaying || 'Now Playing').trim();
+    if (!path && !title) return;
+
+    const lib = this.deviceService.deviceLibrary();
+    const match = lib?.tracks?.find((t) =>
+      (!!path && (t.blobId === path || t.id.endsWith(path) || t.title === title))
+      || (!!title && t.title === title)
+    );
+    const albumMeta = lib?.albums?.[0];
+    const cover = albumMeta?.artworkUrl || DEFAULT_COVER_DATA_URL;
+    const durationSec = match?.durationSec
+      || Math.max(1, Math.round((status.player?.durationMs || 0) / 1000));
+
+    this.currentTrack.set({
+      id: match?.id || path || 'device-now-playing',
+      title: match?.title || title,
+      artist: (status.artist || '').trim() || 'Artist',
+      album: (status.album || '').trim() || albumMeta?.title || 'Album',
+      duration: durationSec,
+      coverUrl: cover,
+      blobId: path || match?.blobId || '',
+    });
+
+    if (lib?.tracks?.length && this.queue().length === 0) {
+      this.queue.set(
+        lib.tracks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: (status.artist || '').trim() || 'Artist',
+          album: (status.album || '').trim() || albumMeta?.title || 'Album',
+          duration: t.durationSec,
+          coverUrl: cover,
+          blobId: t.blobId || t.id,
+        }))
+      );
+    }
+
+    this.currentTime.set(Math.floor((status.player?.posMs || 0) / 1000));
+    const duration = this.effectiveDuration();
+    if (duration > 0) {
+      this.progress.set(Math.min(100, (this.currentTime() / duration) * 100));
+    }
+    this.applyRemoteVolume(status.audio?.volume);
+    this.isPlaying.set(status.player?.playing === true);
+    if (this.isPlaying()) this.startTimer();
+    else this.stopTimer();
   }
 
   private markLocalPlaybackCommand() {

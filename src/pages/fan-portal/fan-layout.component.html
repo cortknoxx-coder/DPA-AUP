@@ -96,6 +96,10 @@
             <div class="text-[10px] font-mono uppercase tracking-widest text-fg-faint">Device</div>
             <div class="text-xs text-fg-default truncate">
               @if (connectionService.connectionStatus() === 'disconnected') { Not connected }
+              @else if (playerService.currentTrack(); as np) {
+                @if (playerService.isPlaying()) { Playing · {{ np.title }} }
+                @else { Paused · {{ np.title }} }
+              }
               @else if (connectionService.isSimulationMode()) { Simulator }
               @else { {{ connectionService.deviceInfo()?.serial || connectionChipLabel() }} }
             </div>
@@ -126,7 +130,13 @@
         <div class="flex items-center gap-3 w-[38%] sm:w-56 lg:w-64 min-w-0">
           <img [src]="track.coverUrl" class="h-11 w-11 lg:h-12 lg:w-12 rounded-md object-cover shadow-md shrink-0" (error)="handlePlayerArtworkError($event, track.coverUrl)" alt="">
           <div class="min-w-0">
-            <div class="text-sm font-semibold text-fg-strong truncate">{{ track.title }}</div>
+            <div class="flex items-center gap-2 min-w-0">
+              <div class="text-sm font-semibold text-fg-strong truncate">{{ track.title }}</div>
+              @if (playerService.isPlaying()) {
+                <span class="hidden sm:inline text-[9px] font-mono uppercase tracking-wider shrink-0 px-1.5 py-0.5 rounded"
+                      style="color: var(--album-accent); background: var(--album-accent-soft);">Live</span>
+              }
+            </div>
             <div class="text-xs text-fg-muted truncate">{{ track.artist }}</div>
           </div>
         </div>

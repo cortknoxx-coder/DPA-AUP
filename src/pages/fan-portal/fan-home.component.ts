@@ -32,24 +32,58 @@ export class FanHomeComponent {
     })
   );
   latestCapsule = computed(() => this.capsules()?.[0]);
+  nowPlaying = computed(() => this.playerService.currentTrack());
+  heroArt = computed(() => this.nowPlaying()?.coverUrl || this.connectedAlbum()?.artworkUrl || this.defaultCover);
   private destroyRef = inject(DestroyRef);
 
   constructor() {
     effect(() => {
       const album = this.connectedAlbum();
-      const art = album?.artworkUrl;
+      const art = this.heroArt();
       if (art) void applyAlbumAccent(art);
       else resetAlbumAccent();
+      void album;
     });
     this.destroyRef.onDestroy(() => resetAlbumAccent());
   }
 
-  logout() {
-    this.router.navigate(['/login']);
-  }
-
   openConnectionOptions() {
     this.router.navigate(['/fan/auth']);
+  }
+
+  isActiveTrack(track: { id: string; blobId?: string; title?: string }): boolean {
+    const cur = this.playerService.currentTrack();
+    if (!cur) return false;
+    return cur.id === track.id
+      || (!!track.blobId && cur.blobId === track.blobId)
+      || cur.title === track.title;
+  }
+
+  playLibraryTrack(track: { id: string; title: string; durationSec: number; blobId: string; trackNo: number }) {
+    const album = this.connectedAlbum();
+    const lib = this.library();
+    if (lib?.tracks?.length) {
+      this.playerService.queue.set(
+        lib.tracks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: album?.artistName || 'Artist',
+          album: album?.title || 'Album',
+          duration: t.durationSec,
+          coverUrl: album?.artworkUrl || this.defaultCover,
+          blobId: t.blobId || t.id,
+        }))
+      );
+    }
+    void this.playerService.play({
+      id: track.id,
+      title: track.title,
+      artist: album?.artistName || 'Artist',
+      album: album?.title || 'Album',
+      duration: track.durationSec,
+      coverUrl: album?.artworkUrl || this.defaultCover,
+      blobId: track.blobId || track.id,
+    });
   }
 
   /** Primary hero CTA — start first on-device track when possible, else open the album. */
@@ -57,17 +91,8 @@ export class FanHomeComponent {
     const album = this.connectedAlbum();
     const lib = this.library();
     const first = lib?.tracks?.[0];
-    if (first && this.connectionService.connectionStatus() === 'wifi') {
-      const cover = album?.artworkUrl || this.defaultCover;
-      this.playerService.play({
-        id: first.id,
-        title: first.title,
-        artist: album?.artistName || 'Artist',
-        album: album?.title || 'Album',
-        duration: first.durationSec,
-        coverUrl: cover,
-        blobId: first.id,
-      });
+    if (first) {
+      this.playLibraryTrack(first);
       return;
     }
     if (album?.id) {
@@ -83,7 +108,7 @@ export class FanHomeComponent {
 
   handleAlbumArtworkError(event: Event, artworkUrl?: string) {
     const candidates = [
-      ...(this.connectionService.connectionStatus() === 'wifi' ? this.connectionService.wifi.coverArtCandidateUrls() : []),
+      ...(this.connectionService.deviceHttpAvailable() ? this.connectionService.wifi.coverArtCandidateUrls() : []),
       artworkUrl || '',
       this.defaultCover,
     ].filter(Boolean);

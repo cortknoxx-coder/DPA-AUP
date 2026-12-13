@@ -1,161 +1,135 @@
 
-<div class="space-y-12 anim-fade-up">
+<div class="space-y-10 anim-fade-up">
 
-  <!-- Hero: album-aware greeting strip -->
-  <section class="hero-album rounded-2xl overflow-hidden">
-    <div class="px-6 sm:px-10 py-10 lg:py-14">
-      <div class="flex flex-col lg:flex-row gap-8 lg:gap-12 items-end">
-        <!-- Album / device art -->
-        <div class="relative shrink-0">
-          <img [src]="connectedAlbum()?.artworkUrl || defaultCover"
-               (error)="handleAlbumArtworkError($event, connectedAlbum()?.artworkUrl)"
-               class="w-56 sm:w-64 lg:w-72 aspect-square rounded-2xl object-contain shadow-album-glow"
-               style="background: var(--bg-elev);">
-        </div>
+  @if (connectionService.connectionStatus() === 'disconnected') {
+    <section class="max-w-2xl">
+      <div class="eyebrow">DPA · Fan</div>
+      <h1 class="h-display-1 mt-3">Connect your DPA</h1>
+      <p class="mt-4 text-fg-muted text-base leading-relaxed max-w-lg">
+        Join the DPA WiFi, then connect. Your album, tracks, and live playback show up here.
+      </p>
+      <div class="mt-8 flex flex-wrap gap-3">
+        <button type="button" (click)="openConnectionOptions()" class="btn btn-accent btn-lg">Connect Device</button>
+        <button type="button" (click)="connectionService.toggleSimulator()" class="btn btn-ghost btn-lg">Use Simulator</button>
+      </div>
+    </section>
+  } @else {
+    <!-- Now playing / album hero — one composition -->
+    <section class="relative overflow-hidden rounded-2xl" style="background: var(--bg-raised); border: 1px solid var(--border-subtle);">
+      <div class="absolute inset-0 opacity-40 pointer-events-none"
+           [style.background]="'radial-gradient(ellipse at 20% 0%, var(--album-accent-glow), transparent 55%)'"></div>
+      <div class="relative px-6 sm:px-8 py-8 sm:py-10 flex flex-col sm:flex-row gap-6 sm:gap-8 items-start sm:items-end">
+        <img [src]="heroArt()"
+             (error)="handleAlbumArtworkError($event, connectedAlbum()?.artworkUrl)"
+             class="w-40 h-40 sm:w-48 sm:h-48 rounded-xl object-cover shrink-0 shadow-lg"
+             style="background: var(--bg-elev);"
+             alt="">
 
-        <div class="flex-1 min-w-0">
-          @if (connectionService.connectionStatus() === 'disconnected') {
-            <div class="eyebrow">DPA Portal · Fan</div>
-            <h1 class="h-display-1 mt-3">Connect your DPA</h1>
-            <p class="mt-4 text-fg-muted max-w-xl">Choose WiFi Direct, USB-C, NFC, or Bluetooth from the connection menu — or jump in with the simulator to explore the experience.</p>
-            <div class="mt-7 flex flex-wrap gap-2.5">
-              <button (click)="openConnectionOptions()" class="btn btn-accent btn-lg">
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
-                Connect Device
-              </button>
-              <button (click)="connectionService.toggleSimulator()" class="btn btn-ghost btn-lg">Use Simulator</button>
+        <div class="min-w-0 flex-1 pb-1">
+          @if (nowPlaying()) {
+            <div class="text-[11px] font-mono uppercase tracking-[0.2em]" style="color: var(--album-accent);">
+              Now playing on device
             </div>
-          } @else {
-            <div class="flex items-center gap-2 text-xs">
-              <span class="chip chip-success"><span class="h-1.5 w-1.5 rounded-full bg-current animate-pulse"></span>Verified · {{ connectionService.deviceInfo()?.serial }}</span>
-              <span class="chip" style="background: var(--album-accent-soft); color: var(--album-accent); border-color: transparent;">{{ connectedAlbum()?.source === 'device' ? 'Live from device' : 'Library' }}</span>
-            </div>
-            <div class="eyebrow mt-6" style="color: var(--album-accent);">Now ready on your DPA</div>
-            <h1 class="h-display-1 mt-2 truncate">{{ connectedAlbum()?.title || 'DPA Library' }}</h1>
-            <div class="mt-2 flex flex-wrap items-center gap-2 text-fg-muted text-sm">
-              @if (connectedAlbum()?.artistName) {
-                <span class="text-fg-strong font-medium">{{ connectedAlbum()?.artistName }}</span>
-                <span class="text-fg-dim">·</span>
-              }
-              <span>{{ connectedAlbum()?.trackCount || 0 }} tracks</span>
-              <span class="text-fg-dim">·</span>
-              <span class="font-mono">{{ connectionService.connectionTransportLabel() }}</span>
-            </div>
-            <div class="mt-7 flex flex-wrap items-center gap-2.5">
-              <button type="button" (click)="playConnectedAlbum()" class="btn btn-accent btn-lg" style="--accent: var(--album-accent); --accent-glow: var(--album-accent-glow);">
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-                Play Album
+            <h1 class="h-display-1 mt-2 truncate">{{ nowPlaying()!.title }}</h1>
+            <p class="mt-2 text-fg-muted text-sm truncate">
+              {{ nowPlaying()!.artist }}
+              @if (nowPlaying()!.album) { <span class="text-fg-dim"> · </span>{{ nowPlaying()!.album }} }
+            </p>
+            <div class="mt-6 flex flex-wrap gap-2.5">
+              <button type="button" (click)="playerService.togglePlay()" class="btn btn-accent btn-lg"
+                      style="--accent: var(--album-accent); --accent-glow: var(--album-accent-glow);">
+                @if (playerService.isPlaying()) {
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+                  Pause
+                } @else {
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  Resume
+                }
               </button>
               @if (connectedAlbum(); as album) {
-                <a [routerLink]="['/fan/app/album', album.id]" class="btn btn-ghost btn-lg">Open Album</a>
+                <a [routerLink]="['/fan/app/album', album.id]" class="btn btn-ghost btn-lg">Album</a>
               }
-              <a routerLink="/fan/app/capsules" class="text-sm text-fg-muted hover:text-fg-strong transition-colors px-2">Capsules</a>
-              <a routerLink="/fan/app/audio" class="text-sm text-fg-muted hover:text-fg-strong transition-colors px-2">Audio</a>
+            </div>
+          } @else {
+            <div class="text-[11px] font-mono uppercase tracking-[0.2em] text-fg-faint">
+              {{ connectionService.deviceInfo()?.serial || 'DPA' }} · {{ connectionService.connectionTransportLabel() }}
+            </div>
+            <h1 class="h-display-1 mt-2 truncate">{{ connectedAlbum()?.title || 'Your DPA' }}</h1>
+            <p class="mt-2 text-fg-muted text-sm">
+              @if (connectedAlbum()?.artistName) {
+                <span class="text-fg-strong">{{ connectedAlbum()?.artistName }}</span>
+                <span class="text-fg-dim"> · </span>
+              }
+              {{ library()?.tracks?.length || 0 }} tracks ready
+            </p>
+            <div class="mt-6 flex flex-wrap gap-2.5">
+              <button type="button" (click)="playConnectedAlbum()" class="btn btn-accent btn-lg"
+                      style="--accent: var(--album-accent); --accent-glow: var(--album-accent-glow);">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                Play
+              </button>
+              @if (connectedAlbum(); as album) {
+                <a [routerLink]="['/fan/app/album', album.id]" class="btn btn-ghost btn-lg">Open album</a>
+              }
             </div>
           }
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- Library grid -->
-  <section>
-    <div class="flex items-center justify-between mb-5">
-      <div>
-        <h2 class="h-display-3">Installed Releases</h2>
-        <div class="text-xs text-fg-faint font-mono mt-1">
-          @if (connectionService.isSimulationMode()) { source · simulator }
-          @else if (connectionService.connectionStatus() !== 'disconnected') { source · {{ connectionService.connectionTransportLabel() }} }
-          @else { not connected }
-        </div>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5 anim-stagger">
-      @if (library(); as lib) {
-        @for (album of lib.albums; track album.id) {
-          <a [routerLink]="['/fan/app/album', album.id]" class="group">
-            <div class="aspect-square rounded-xl overflow-hidden relative shadow-md transition-all duration-normal ease-emphasis group-hover:scale-[1.03] group-hover:shadow-album-glow" style="background: var(--bg-elev);">
-              <img [src]="album.artworkUrl || defaultCover" class="w-full h-full object-contain transition-transform duration-slow ease-emphasis group-hover:scale-105" (error)="handleAlbumArtworkError($event, album.artworkUrl)">
-              <div class="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-end p-3" style="background: linear-gradient(to top, rgba(0,0,0,0.65), transparent 50%);">
-                <div class="h-10 w-10 rounded-full flex items-center justify-center shadow-lg" style="background: var(--album-accent); color: #fff;">
-                  <svg class="h-4 w-4 ml-0.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-                </div>
-              </div>
-            </div>
-            <div class="mt-2.5 text-sm font-medium text-fg-strong truncate leading-snug">{{ album.title }}</div>
-            <div class="text-xs text-fg-faint truncate mt-0.5">{{ connectedAlbum()?.artistName || 'Unknown Artist' }}</div>
-          </a>
-        }
-      } @else {
-        <div class="col-span-full empty-state">
-          <div class="empty-state-icon">
-            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-          </div>
-          <div class="empty-state-title">No installed releases yet</div>
-          <p class="text-sm text-fg-muted">Connect a DPA to see what's loaded.</p>
-        </div>
-      }
-    </div>
-
-    <!-- On-device track list -->
+    <!-- Tracks -->
     @if (library(); as lib) {
       @if (lib.tracks.length > 0) {
-        <div class="mt-10">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="h-display-3">On Device Storage</h3>
-            <span class="chip chip-info">{{ lib.tracks.length }} tracks</span>
+        <section>
+          <div class="flex items-baseline justify-between gap-4 mb-4">
+            <h2 class="h-display-3">Tracks</h2>
+            <span class="text-xs font-mono text-fg-faint">{{ lib.tracks.length }}</span>
           </div>
-          <div class="surface overflow-hidden">
-            <div class="divide-y" style="border-color: var(--border-subtle);">
-              @for (track of lib.tracks; track track.id) {
-                <a [routerLink]="['/fan/app/album', lib.albums[0]?.id || 'device']"
-                   class="flex items-center gap-4 px-5 py-3 hover:bg-white/[0.025] transition-colors cursor-pointer group">
-                  <div class="w-7 text-center font-mono text-xs text-fg-faint group-hover:text-accent transition-colors">{{ track.trackNo }}</div>
-                  <div class="flex-1 min-w-0">
-                    <div class="text-sm font-medium text-fg-strong truncate">{{ track.title }}</div>
-                    <div class="text-[11px] text-fg-faint font-mono mt-0.5">{{ track.codec }}</div>
+          <div class="divide-y" style="border-color: var(--border-subtle); border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle);">
+            @for (track of lib.tracks; track track.id) {
+              <button type="button"
+                      (click)="playLibraryTrack(track)"
+                      class="w-full flex items-center gap-4 px-1 sm:px-2 py-3.5 text-left transition-colors hover:bg-white/[0.03] group">
+                <div class="w-7 text-center font-mono text-xs tabular-nums"
+                     [style.color]="isActiveTrack(track) ? 'var(--album-accent)' : 'var(--fg-faint)'">
+                  @if (isActiveTrack(track) && playerService.isPlaying()) {
+                    <span class="inline-block h-2 w-2 rounded-full animate-pulse" style="background: var(--album-accent);"></span>
+                  } @else {
+                    {{ track.trackNo }}
+                  }
+                </div>
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-medium truncate"
+                       [style.color]="isActiveTrack(track) ? 'var(--album-accent)' : 'var(--fg-strong)'">
+                    {{ track.title }}
                   </div>
-                  <div class="text-xs font-mono text-fg-faint shrink-0">{{ formatTrackDuration(track.durationSec) }}</div>
-                </a>
-              }
-            </div>
+                </div>
+                <div class="text-xs font-mono text-fg-faint shrink-0 tabular-nums">{{ formatTrackDuration(track.durationSec) }}</div>
+              </button>
+            }
           </div>
-        </div>
+        </section>
       }
     }
-  </section>
 
-  <!-- Capsules -->
-  <section class="pb-2">
-    <div class="flex items-center justify-between mb-5">
-      <h2 class="h-display-3">DPA Capsules</h2>
-      <a routerLink="/fan/app/capsules" class="text-xs font-medium text-fg-muted hover:text-fg-strong transition-colors">View all →</a>
-    </div>
-    <div class="grid md:grid-cols-2 gap-4">
+    <!-- Capsules — one quiet row -->
+    <section>
+      <div class="flex items-baseline justify-between gap-4 mb-3">
+        <h2 class="h-display-3">Capsules</h2>
+        <a routerLink="/fan/app/capsules" class="text-xs text-fg-muted hover:text-fg-strong transition-colors">All</a>
+      </div>
       @if (latestCapsule(); as capsule) {
-        <a routerLink="/fan/app/capsules" class="surface p-5 flex items-center gap-4 hover:border-default transition-all group cursor-pointer">
-          <div class="h-14 w-14 rounded-lg shrink-0 flex items-center justify-center" style="background: linear-gradient(135deg, var(--album-accent), var(--accent));">
-            <svg class="h-6 w-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"/></svg>
-          </div>
+        <a routerLink="/fan/app/capsules" class="flex items-center gap-4 py-3 group">
+          <div class="h-10 w-10 rounded-lg shrink-0" style="background: linear-gradient(135deg, var(--album-accent), var(--bg-elev));"></div>
           <div class="min-w-0 flex-1">
-            <div class="chip mb-1.5" style="background: var(--album-accent-soft); color: var(--album-accent); border-color: transparent;">New arrival</div>
-            <div class="font-medium text-fg-strong truncate">{{ capsule.payload.title }}</div>
-            <div class="text-xs text-fg-faint mt-1">{{ capsules().length }} capsule(s) total</div>
+            <div class="text-sm font-medium text-fg-strong truncate">{{ capsule.payload.title }}</div>
+            <div class="text-xs text-fg-faint mt-0.5">{{ capsules().length }} on this DPA</div>
           </div>
           <svg class="h-4 w-4 text-fg-faint group-hover:text-fg-default transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
         </a>
       } @else {
-        <div class="surface p-5 flex items-center gap-4 opacity-60">
-          <div class="h-14 w-14 rounded-lg bg-elev flex items-center justify-center shrink-0">
-            <svg class="h-6 w-6 text-fg-faint" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5"/></svg>
-          </div>
-          <div>
-            <div class="font-medium text-fg-default">Inbox clear</div>
-            <div class="text-xs text-fg-faint mt-1">No new content drops yet.</div>
-          </div>
-        </div>
+        <p class="text-sm text-fg-faint py-2">No capsules yet.</p>
       }
-    </div>
-  </section>
+    </section>
+  }
 </div>
