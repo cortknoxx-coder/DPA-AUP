@@ -42,8 +42,8 @@ export class PlayerService {
   /** Ignore remote volume while the user is dragging / recently adjusted the slider. */
   private volumeHoldUntil = 0;
   private readonly SNIPPET_LIMIT = 30; // seconds
-  private readonly VOLUME_HOLD_MS = 2500;
-  private readonly VOLUME_DEBOUNCE_MS = 200;
+  private readonly VOLUME_HOLD_MS = 3000;
+  private readonly VOLUME_DEBOUNCE_MS = 300;
 
   private canUseDeviceHttpControls(connection = this.deviceService.connectionStatus()): boolean {
     return connection === 'wifi'

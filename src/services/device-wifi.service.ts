@@ -261,10 +261,18 @@ export class DeviceWifiService {
     return this.probe(DEFAULT_DEVICE_IP);
   }
 
+  /** True when firmware reports active playback — avoid SD/upload-plane chatter. */
+  isDevicePlaying(status: FirmwareStatus | null = this.lastStatus()): boolean {
+    return status?.player?.playing === true;
+  }
+
   async getStatus(options?: { timeoutMs?: number; maxAgeMs?: number; forceRefresh?: boolean }): Promise<FirmwareStatus> {
+    const playing = this.isDevicePlaying();
     const status = await this.fetchStatusJson(options?.timeoutMs ?? 5000, {
-      maxAgeMs: options?.maxAgeMs ?? STATUS_CACHE_WINDOW_MS,
-      forceRefresh: options?.forceRefresh,
+      // While playing, prefer a long cache so soft-AP/SD are not hammered into underruns.
+      maxAgeMs: options?.maxAgeMs ?? (playing ? 20000 : STATUS_CACHE_WINDOW_MS),
+      forceRefresh: playing ? false : options?.forceRefresh,
+      preferUploadPlane: playing ? false : undefined,
     });
     if (!status) {
       this.isConnected.set(false);
@@ -1232,6 +1240,8 @@ export class DeviceWifiService {
   async relayAnalyticsToCloud(): Promise<void> {
     const apiBase = dpaInternalApiBaseUrl();
     if (!apiBase) return;
+    // Analytics reads hit the device SD path — never during playback.
+    if (this.isDevicePlaying()) return;
     try {
       const tracks = await this.getAnalytics();
       if (!tracks.length) return;
@@ -1513,7 +1523,9 @@ export class DeviceWifiService {
       return this.statusRequest;
     }
 
-    const request = this.fetchStatusJsonUncached(timeoutMs, options?.preferUploadPlane).finally(() => {
+    const preferUpload =
+      this.isDevicePlaying(cached) ? false : (options?.preferUploadPlane ?? false);
+    const request = this.fetchStatusJsonUncached(timeoutMs, preferUpload).finally(() => {
       if (this.statusRequest === request) {
         this.statusRequest = null;
       }
@@ -1566,13 +1578,18 @@ export class DeviceWifiService {
   }
 
   private statusUrlsInPriorityOrder(preferUploadPlane = false): Array<{ plane: 'main' | 'upload'; url: string }> {
+    const main = { plane: 'main' as const, url: `${this.baseUrl}/api/status` };
+    // Port :81 / upload plane shares the SD SPI bus with audio — never touch it while playing.
+    if (this.isDevicePlaying()) {
+      return [main];
+    }
+
     const uploadPreferred =
       preferUploadPlane ||
       this.preferredStatusPlane === 'upload' ||
       Date.now() < this.uploadStatusFallbackUntil ||
       this.shouldPreferUploadStatus(this.lastStatus());
 
-    const main = { plane: 'main' as const, url: `${this.baseUrl}/api/status` };
     const upload = { plane: 'upload' as const, url: `${this.uploadBaseUrl()}/api/status` };
     return uploadPreferred ? [upload, main] : [main, upload];
   }
@@ -1884,6 +1901,11 @@ export class DeviceWifiService {
   }
 
   private commandRootsInPriorityOrder(): string[] {
+    // Playback must stay on the main :80 control plane only. Hitting :81 during
+    // play steals the SD bus and produces audible pops / underruns.
+    if (this.isDevicePlaying()) {
+      return [this.baseUrl];
+    }
     const uploadRoot = this.uploadBaseUrl();
     return Array.from(new Set(
       this.mainControlPlaneDown()
