@@ -319,7 +319,6 @@ export class DeviceConnectionService {
   private lastLedSyncKey = '';
   private wifiRecoveryTask: Promise<boolean> | null = null;
   private wifiRecoveryToken = 0;
-  private lastSdRemountAttemptAt = 0;
   private lastSdBroken = false;
 
   constructor() {
@@ -1287,28 +1286,24 @@ export class DeviceConnectionService {
       this.connectionError.set('');
       this.updateDeviceInfoFromStatus(status);
 
-      // If the device reports SD error while idle, ask it to remount (portal + firmware heal).
+      // SD remount is a power-cycle job — never auto-remount from the portal.
+      // Calling /api/sd/remount (or timing out on it) during boot made the DPA
+      // look like it took forever to come up and could thrash a recovering card.
       const sdBroken = (status.sdState === 'error' || status.degradedReason === 'sd_unavailable');
       const sdJustHealed = this.lastSdBroken && !sdBroken;
       this.lastSdBroken = sdBroken;
-      if (!playing && sdBroken && (Date.now() - this.lastSdRemountAttemptAt) > 10000) {
-        this.lastSdRemountAttemptAt = Date.now();
-        const remounted = await this.wifi.remountSd();
-        if (remounted) {
-          const healed = this.wifi.lastStatus();
-          if (healed) this.updateDeviceInfoFromStatus(healed);
-          await this.runPostUploadRecovery(healed || status);
-        }
-      }
 
       const uploadBusy = this.isUploadBusy(status);
       const libraryEmpty = !this.deviceLibrary()?.tracks?.length;
       const deviceHasTracks = Number(status.storage?.trackCount || 0) > 0;
+      const stillBooting = status.bootState === 'booting';
       // Never refresh library/capsules/art while audio is playing — those SD reads pop.
-      // Always re-hydrate after SD recovers (power-cycle / remount) so studio tracks return.
+      // Also stay quiet while the DPA is still powering up (SD/WiFi/HTTP).
+      // Always re-hydrate after SD recovers so studio tracks return.
       if (
         !playing
         && !sdBroken
+        && !stillBooting
         && (
           sdJustHealed
           || (this.lastUploadBusy && !uploadBusy)

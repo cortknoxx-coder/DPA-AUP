@@ -243,7 +243,11 @@ int g_nextCount = 0, g_prevCount = 0;
 
 static void refreshRuntimeState() {
   String degraded = "";
-  if (g_sdState == "error" || !g_sdMounted) {
+  // While SD is still mounting at boot, stay on "booting" — do not flip to
+  // DEGRADED mid-power-up (portal was treating that as a stuck storage fault).
+  const bool sdStillMounting =
+    g_sdState == "mounting" || g_sdState == "uninitialized";
+  if (!sdStillMounting && (g_sdState == "error" || !g_sdMounted)) {
     degraded = "sd_unavailable";
   } else if (!g_audioHardwareVerified) {
     degraded = "audio_unverified";
@@ -253,7 +257,7 @@ static void refreshRuntimeState() {
 
   g_degradedReason = degraded;
 
-  if (!g_wifiReady || !g_httpReady) {
+  if (!g_wifiReady || !g_httpReady || sdStillMounting) {
     g_bootState = "booting";
   } else if (g_degradedReason.length() > 0) {
     g_bootState = "degraded";
