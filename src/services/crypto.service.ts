@@ -69,27 +69,24 @@ function readFixedUtf8(bytes: Uint8Array, offset: number, maxBytes: number): str
 
 @Injectable({ providedIn: 'root' })
 export class CryptoService {
+  /** Phase 5 KDF: SHA-256(UTF-8(DUID + "DPA-MASTER-2026")) → AES-256-GCM key. */
+  async deriveDeviceKey(duid: string, usages: KeyUsage[] = ['encrypt']): Promise<{ key: CryptoKey; duidHash: Uint8Array }> {
+    const keyMaterial = new TextEncoder().encode(duid + 'DPA-MASTER-2026');
+    const hashBuffer = await crypto.subtle.digest('SHA-256', keyMaterial);
+    const key = await crypto.subtle.importKey('raw', hashBuffer, { name: 'AES-GCM' }, false, usages);
+    return { key, duidHash: new Uint8Array(hashBuffer) };
+  }
+
   /**
-   * Legacy encrypted .dpa helper retained for capsules and future secure content flows.
-   * This is distinct from the DPA1 media container used for uploaded audio masters.
+   * Legacy whole-file encrypted helper (magic DPA\\x01) for capsules / older flows.
+   * New audio masters use {@link packageWavAsDpaEncrypted} (DPA1 + encrypted payload).
    */
   async encryptForDevice(
     plainData: ArrayBuffer,
     duid: string,
     contentType: 'audio' | 'video' | 'capsule'
   ): Promise<ArrayBuffer> {
-    const encoder = new TextEncoder();
-    const keyMaterial = encoder.encode(duid + 'DPA-MASTER-2026');
-    const hashBuffer = await crypto.subtle.digest('SHA-256', keyMaterial);
-    const key = await crypto.subtle.importKey(
-      'raw',
-      hashBuffer,
-      { name: 'AES-GCM' },
-      false,
-      ['encrypt']
-    );
-
-    const duidHashBytes = new Uint8Array(hashBuffer);
+    const { key, duidHash } = await this.deriveDeviceKey(duid, ['encrypt']);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainData);
 
@@ -101,10 +98,55 @@ export class CryptoService {
     bytes.set(new Uint8Array([0x44, 0x50, 0x41, 0x01]), 0); // legacy "DPA\x01"
     view.setUint8(4, 1);
     view.setUint8(5, this.contentFlags(contentType, true));
-    bytes.set(duidHashBytes, 6);
+    bytes.set(duidHash, 6);
     bytes.set(iv, 38);
     bytes.set(new Uint8Array(encrypted), headerSize);
     return dpaFile;
+  }
+
+  /**
+   * Phase 5 audio container: plaintext DPA1 v2 header (listing/metadata) +
+   * encrypted WAV payload layout: [12-byte IV][AES-GCM ciphertext||tag].
+   * Bound to device DUID. Must be used for every track upload to device.
+   */
+  async packageWavAsDpaEncrypted(
+    wavData: ArrayBuffer,
+    metadata: Partial<DpaPackagingMetadata>,
+    duid: string
+  ): Promise<ArrayBuffer> {
+    if (!duid || duid === 'DPA-SIM-1234') {
+      throw new Error('DPA_ENCRYPT_REQUIRES_REAL_DUID');
+    }
+    const info = this.inspectWav(wavData);
+    const meta: DpaPackagingMetadata = {
+      format: metadata.format || 1,
+      sampleRate: metadata.sampleRate || info.sampleRate,
+      channels: metadata.channels || info.channels,
+      bitsPerSample: metadata.bitsPerSample || info.bitsPerSample,
+      durationMs: metadata.durationMs || info.durationMs,
+      title: metadata.title || '',
+      originalFilename: metadata.originalFilename || '',
+      artist: metadata.artist,
+      album: metadata.album,
+      isrc: metadata.isrc,
+      genre: metadata.genre,
+      recordLabel: metadata.recordLabel,
+      copyright: metadata.copyright,
+    };
+
+    const { key } = await this.deriveDeviceKey(duid, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = new Uint8Array(
+      await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, wavData)
+    );
+    const payloadSize = 12 + encrypted.byteLength;
+    const out = new ArrayBuffer(DPA_HEADER_BYTES_V2 + payloadSize);
+    const view = new DataView(out);
+    const bytes = new Uint8Array(out);
+    this.writeDpa1HeaderBytes(bytes, view, meta, payloadSize, true);
+    bytes.set(iv, DPA_HEADER_BYTES_V2);
+    bytes.set(encrypted, DPA_HEADER_BYTES_V2 + 12);
+    return out;
   }
 
 
@@ -119,13 +161,14 @@ export class CryptoService {
 
   packageDpaAudio(
     payload: ArrayBuffer,
-    metadata: DpaPackagingMetadata
+    metadata: DpaPackagingMetadata,
+    encrypted = false
   ): ArrayBuffer {
     const out = new ArrayBuffer(DPA_HEADER_BYTES_V2 + payload.byteLength);
     const view = new DataView(out);
     const bytes = new Uint8Array(out);
 
-    this.writeDpa1HeaderBytes(bytes, view, metadata, payload.byteLength);
+    this.writeDpa1HeaderBytes(bytes, view, metadata, payload.byteLength, encrypted);
     bytes.set(new Uint8Array(payload), DPA_HEADER_BYTES_V2);
     return out;
   }
@@ -211,10 +254,10 @@ export class CryptoService {
    * Build just the DPA1 v2 header bytes (524 bytes) without the payload.
    * Used for zero-copy Blob wrapping: `new Blob([header, file])`.
    */
-  buildDpa1Header(metadata: DpaPackagingMetadata, payloadSize: number): Uint8Array {
+  buildDpa1Header(metadata: DpaPackagingMetadata, payloadSize: number, encrypted = false): Uint8Array {
     const bytes = new Uint8Array(DPA_HEADER_BYTES_V2);
     const view = new DataView(bytes.buffer);
-    this.writeDpa1HeaderBytes(bytes, view, metadata, payloadSize);
+    this.writeDpa1HeaderBytes(bytes, view, metadata, payloadSize, encrypted);
     return bytes;
   }
 
@@ -226,11 +269,12 @@ export class CryptoService {
     bytes: Uint8Array,
     view: DataView,
     metadata: DpaPackagingMetadata,
-    payloadSize: number
+    payloadSize: number,
+    encrypted = false
   ) {
     bytes.set(DPA1_MAGIC, 0);
     view.setUint8(4, DPA1_VERSION);
-    view.setUint8(5, this.contentFlags('audio', false));
+    view.setUint8(5, this.contentFlags('audio', encrypted));
     view.setUint16(6, DPA_HEADER_BYTES_V2, true);
     view.setUint32(8, metadata.format, true);
     view.setUint32(12, metadata.sampleRate, true);

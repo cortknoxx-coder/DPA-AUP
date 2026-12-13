@@ -433,21 +433,34 @@ export class TrackListComponent {
 
     const a = this.album();
     const title = file.name.replace(/\.[^/.]+$/, '');
-    const dpa1Header = this.cryptoService.buildDpa1Header({
-      format: 1,
-      sampleRate: wavInfo.sampleRate,
-      channels: wavInfo.channels,
-      bitsPerSample: wavInfo.bitsPerSample,
-      durationMs: wavInfo.durationMs,
-      title,
-      originalFilename: file.name,
-      artist: a?.artistName,
-      album: a?.title,
-    }, file.size);
-
-    const dpaBlob = new Blob([dpa1Header.buffer as ArrayBuffer, file]);
     const rawStem = file.name.replace(/\.[^/.]+$/, '');
     const deviceFilename = this.sanitizeDeviceFilename(rawStem) + '.dpa';
+
+    // Phase 5: DUID-bound AES-GCM .dpa before every device upload
+    this.updateItemStatus(item.id, 'processing', 25);
+    let dpaBlob: Blob;
+    try {
+      const wavBuf = await file.arrayBuffer();
+      const encrypted = await this.cryptoService.packageWavAsDpaEncrypted(
+        wavBuf,
+        {
+          format: 1,
+          sampleRate: wavInfo.sampleRate,
+          channels: wavInfo.channels,
+          bitsPerSample: wavInfo.bitsPerSample,
+          durationMs: wavInfo.durationMs,
+          title,
+          originalFilename: file.name,
+          artist: a?.artistName,
+          album: a?.title,
+        },
+        duid
+      );
+      dpaBlob = new Blob([encrypted], { type: 'application/octet-stream' });
+    } catch (err) {
+      this.failUpload(item.id, err instanceof Error ? err.message : 'Failed to encrypt track for device.');
+      return;
+    }
 
     this.updateItemStatus(item.id, 'transferring', 0);
     this.uploadActiveOrSettling = true;

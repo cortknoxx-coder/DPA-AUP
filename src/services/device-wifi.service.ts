@@ -1,5 +1,5 @@
 
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import {
   FirmwareStatus,
   Theme,
@@ -28,6 +28,7 @@ import {
   readDeviceUploadTunnelOverride,
 } from '../dpa-device-http';
 import { dpaInternalApiBaseUrl } from '../dpa-internal-api-base';
+import { CryptoService } from './crypto.service';
 
 const DEFAULT_DEVICE_IP = '192.168.4.1';
 const DEVICE_IP_KEY = 'dpa_device_ip';
@@ -80,6 +81,7 @@ const KNOWN_LED_PATTERNS: ReadonlySet<LedPattern> = new Set<LedPattern>([
 
 @Injectable({ providedIn: 'root' })
 export class DeviceWifiService {
+  private cryptoService = inject(CryptoService);
   private baseUrl = IS_DEV_PROXY ? DEV_API_BASE : `http://${DEFAULT_DEVICE_IP}`;
   private isAdminUnlocked = false;
   private uploadQueue: Promise<unknown> = Promise.resolve();
@@ -834,7 +836,10 @@ export class DeviceWifiService {
   // --- .dpa File Upload ---
 
   async uploadDpaFile(file: File, onProgress?: (percent: number) => void): Promise<boolean> {
-    return this.uploadFileToPath(file, `/tracks/${file.name}`, onProgress);
+    const name = file.name.toLowerCase().endsWith('.dpa')
+      ? file.name
+      : `${file.name.replace(/\.[^/.]+$/, '') || 'track'}.dpa`;
+    return this.uploadFileToPath(file, `/tracks/${name}`, onProgress);
   }
 
   async uploadFileToPath(file: Blob | File, path: string, onProgress?: (percent: number) => void): Promise<boolean> {
@@ -844,19 +849,32 @@ export class DeviceWifiService {
       if (!writable) {
         return false;
       }
-      const devicePath = this.sanitizeDevicePath(path);
+      let devicePath = this.sanitizeDevicePath(path);
+      let uploadBlob: Blob | File = file;
+
+      // Phase 5: every /tracks/ audio upload must land as DUID-bound AES-GCM DPA1.
+      if (devicePath.startsWith('/tracks/')) {
+        const prepared = await this.ensureEncryptedTrackUpload(file, devicePath);
+        if (!prepared) {
+          console.error('[Upload] Phase 5 encrypt failed — refusing plaintext track upload');
+          return false;
+        }
+        uploadBlob = prepared.blob;
+        devicePath = prepared.path;
+      }
+
       const fallbackName = (file instanceof File) ? file.name : devicePath.split('/').pop() || 'upload.bin';
       const deviceFilename = devicePath.split('/').pop() || fallbackName;
-      const maxAttempts = file.size > 8 * 1024 * 1024 ? 3 : 2;
+      const maxAttempts = uploadBlob.size > 8 * 1024 * 1024 ? 3 : 2;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const transferred = await this.runUploadAttempt(file, devicePath, onProgress);
+        const transferred = await this.runUploadAttempt(uploadBlob, devicePath, onProgress);
         if (transferred) {
           await this.waitForUploadStateToSettle();
           const verified = await this.verifyUploadPath(devicePath, deviceFilename);
           if (verified) {
             this.invalidateAfterMutation(devicePath, {
-              bytes: file.size,
+              bytes: uploadBlob.size,
               content: true,
               artwork: devicePath.startsWith('/art/'),
             });
@@ -879,6 +897,77 @@ export class DeviceWifiService {
       console.error('[Upload] Transfer error:', err);
       return false;
     });
+  }
+
+  /**
+   * Phase 5 gate: ensure track payloads are DPA1 with DUID-bound AES-GCM.
+   * Already-encrypted DPA1 files pass through unchanged.
+   */
+  private async ensureEncryptedTrackUpload(
+    file: Blob | File,
+    devicePath: string
+  ): Promise<{ blob: Blob; path: string } | null> {
+    const duid = (this.lastStatus()?.duid || '').trim();
+    if (!duid || duid === 'DPA-SIM-1234') {
+      console.error('[Upload] Missing real DUID — cannot encrypt track');
+      return null;
+    }
+
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const isDpa1 =
+      bytes.length >= 6 &&
+      bytes[0] === 0x44 && bytes[1] === 0x50 && bytes[2] === 0x41 && bytes[3] === 0x31;
+    const encryptedFlag = isDpa1 && (bytes[5] & 0x08) !== 0;
+
+    if (isDpa1 && encryptedFlag) {
+      const path = devicePath.toLowerCase().endsWith('.dpa')
+        ? devicePath
+        : `${devicePath.replace(/\.[^/.]+$/, '')}.dpa`;
+      return { blob: file, path };
+    }
+
+    let wavBuf: ArrayBuffer;
+    let meta: { title: string; originalFilename: string } = {
+      title: (file instanceof File ? file.name : devicePath.split('/').pop() || 'track').replace(/\.[^/.]+$/, ''),
+      originalFilename: file instanceof File ? file.name : devicePath.split('/').pop() || 'track.wav',
+    };
+
+    if (isDpa1 && !encryptedFlag) {
+      try {
+        const header = this.cryptoService.parseDpaAudioHeader(buf);
+        wavBuf = this.cryptoService.extractDpaAudioPayload(buf);
+        meta = {
+          title: header.title || meta.title,
+          originalFilename: header.originalFilename || meta.originalFilename,
+        };
+      } catch (err) {
+        console.error('[Upload] Invalid plaintext DPA1:', err);
+        return null;
+      }
+    } else {
+      // Treat as WAV (or reject non-RIFF)
+      const ascii = String.fromCharCode(...bytes.slice(0, 4));
+      if (ascii !== 'RIFF') {
+        console.error('[Upload] Track upload must be WAV or DPA1');
+        return null;
+      }
+      wavBuf = buf;
+    }
+
+    try {
+      const encrypted = await this.cryptoService.packageWavAsDpaEncrypted(wavBuf, meta, duid);
+      const path = devicePath.toLowerCase().endsWith('.dpa')
+        ? devicePath
+        : `${devicePath.replace(/\.[^/.]+$/, '')}.dpa`;
+      return {
+        blob: new Blob([encrypted], { type: 'application/octet-stream' }),
+        path,
+      };
+    } catch (err) {
+      console.error('[Upload] packageWavAsDpaEncrypted failed:', err);
+      return null;
+    }
   }
 
   // --- Volume & EQ ---

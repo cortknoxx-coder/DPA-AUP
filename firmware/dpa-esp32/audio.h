@@ -38,6 +38,7 @@ extern int g_volume;
 extern String g_eq;
 #include <SD.h>
 #include "dpa_format.h"
+#include "dpa_crypto.h"
 #include "audio_reactive.h"  // Audio feature extraction for LED reactivity
 
 static constexpr uint32_t kAudioPlaybackTaskStackBytes = 12 * 1024;
@@ -767,6 +768,27 @@ static WavInfo audioParseDpa(File& f) {
   if (!dpaReadHeader(f, header) || !header.valid) return info;
   if (header.payloadFormat != DPA_PAYLOAD_WAV) return info;
 
+  // Phase 5: encrypted payloads cannot be WAV-parsed in place — metadata
+  // comes from the plaintext DPA1 header (listing / duration / format).
+  if (dpaHeaderIsEncrypted(header)) {
+    if (header.sampleRate == 0 || header.channels == 0 || header.bitsPerSample == 0) {
+      return info;
+    }
+    info.sampleRate = header.sampleRate;
+    info.channels = header.channels;
+    info.bitsPerSample = header.bitsPerSample;
+    info.blockAlign = (uint16_t)((header.bitsPerSample / 8) * header.channels);
+    if (info.blockAlign == 0) return info;
+    // Approximate PCM size from duration for UI; real size known after decrypt.
+    info.dataSize = (uint32_t)((uint64_t)header.durationMs * header.sampleRate * info.blockAlign / 1000);
+    info.dataOffset = 0;
+    info.valid = true;
+    info.isDpa = true;
+    info.format = "dpa";
+    info.title = header.title;
+    return info;
+  }
+
   WavInfo embedded = audioParseWavAt(f, dpaPayloadOffset(header));
   if (!embedded.valid) return info;
 
@@ -1110,9 +1132,33 @@ static void audioRunPlaybackPath(const String& path) {
     Serial.printf("[AUDIO] Freed tracks JSON cache for playback heap\n");
   }
 
-  File f = SD.open(path, FILE_READ);
+  String playPath = path;
+  // Phase 5: DUID-bound encrypted DPA1 → decrypt WAV to SD cache, then play
+  if (path.endsWith(".dpa") || path.endsWith(".DPA")) {
+    File probe = SD.open(path, FILE_READ);
+    if (probe) {
+      DpaFileHeader hdr;
+      if (dpaReadHeader(probe, hdr) && dpaHeaderIsEncrypted(hdr)) {
+        probe.close();
+        String cachePath;
+        if (!dpaDecryptToCache(path.c_str(), cachePath)) {
+          Serial.printf("[AUDIO] Decrypt failed for %s (wrong DUID or corrupt)\n", path.c_str());
+          g_audioStopRequested = true;
+          g_audioPlaying = false;
+          g_audioNowPlaying = "";
+          audioReactiveReset();
+          return;
+        }
+        playPath = cachePath;
+      } else {
+        probe.close();
+      }
+    }
+  }
+
+  File f = SD.open(playPath, FILE_READ);
   if (!f) {
-    Serial.printf("[AUDIO] Failed to open: %s\n", path.c_str());
+    Serial.printf("[AUDIO] Failed to open: %s\n", playPath.c_str());
     g_audioStopRequested = true;  // prevent auto-advance on error
     g_audioPlaying = false;
     g_audioNowPlaying = "";
@@ -1120,9 +1166,9 @@ static void audioRunPlaybackPath(const String& path) {
     return;
   }
 
-  WavInfo info = audioParsePlayable(f, path);
+  WavInfo info = audioParsePlayable(f, playPath);
   if (!info.valid) {
-    Serial.printf("[AUDIO] Unsupported track: %s\n", path.c_str());
+    Serial.printf("[AUDIO] Unsupported track: %s\n", playPath.c_str());
     f.close();
     g_audioStopRequested = true;  // prevent auto-advance on error
     g_audioPlaying = false;

@@ -45,7 +45,7 @@ The Angular app runs standalone with mock data locally (no backend needed). When
 | Phase 3.5 — Audit & Stability | **COMPLETE** | LED type system, theme editor fixes, dashboard caching, device preview component |
 | Phase 4 — Portal Integration & Content Mgmt | **COMPLETE** | Upload/delete/reorder, DPA1 format, cover art sync, release build & push, WiFi hardening, heap optimization |
 | Phase 4.5 — Vercel Cloud Backend | **COMPLETE** | Neon Postgres, Upstash Redis, Vercel Blob, Edge Config, cron jobs, live fleet dashboard, analytics pipeline, Edge Middleware |
-| Phase 5 — Encryption & Security | **NOT STARTED** | `.dpa` AES-GCM containers, DUID-bound keys, content protection |
+| Phase 5 — Encryption & Security | **IN PROGRESS** | DUID-bound AES-256-GCM DPA1 payloads on upload; firmware decrypt-on-play to SD cache |
 | Phase 6 — Production & Distribution | **NOT STARTED** | A2DP, OTA updates, fleet management, PCB design, manufacturing |
 
 ### Hardware architecture
