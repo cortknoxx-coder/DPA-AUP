@@ -49,6 +49,17 @@ export interface ConnectionDiagnosticEvent {
   failureCount?: number;
 }
 
+/** USB-helper / alternate-path messages that should not scare over a live WiFi session. */
+function isOptionalPathNoise(message: string): boolean {
+  const lower = message.toLowerCase();
+  return lower.includes('local bridge')
+    || lower.includes('usb helper')
+    || lower.includes('usb-c')
+    || lower.includes('npm run bridge')
+    || lower.includes('npm run dev')
+    || lower.includes('already on wifi');
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -73,7 +84,7 @@ export class DeviceConnectionService {
     const err = this.connectionError();
     const progress = this.connectionProgress();
     // Hide USB-helper noise while a live WiFi/USB session is already working.
-    if (err && this.connectionStatus() !== 'disconnected' && this.isOptionalPathNoise(err)) {
+    if (err && this.connectionStatus() !== 'disconnected' && isOptionalPathNoise(err)) {
       return progress;
     }
     return err || progress;
@@ -487,16 +498,6 @@ export class DeviceConnectionService {
       );
     }
     return false;
-  }
-
-  private isOptionalPathNoise(message: string): boolean {
-    const lower = message.toLowerCase();
-    return lower.includes('local bridge')
-      || lower.includes('usb helper')
-      || lower.includes('usb-c')
-      || lower.includes('npm run bridge')
-      || lower.includes('npm run dev')
-      || lower.includes('already on wifi');
   }
 
   // --- BLE Connection ---
