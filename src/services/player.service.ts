@@ -252,8 +252,8 @@ export class PlayerService {
 
     if (this.canUseDeviceHttpControls(conn)) {
       this.markLocalPlaybackCommand();
-      // Cache cover + engage SD-quiet before any play command (SPI/I2S pops).
-      await this.deviceService.wifi.cacheCoverDataUrl().catch(() => null);
+      // Engage SD-quiet only — never fetch cover on the play edge (that was
+      // opening SD as I2S started and created the pops).
       this.deviceService.wifi.markPlaybackQuiet();
       if (track) {
         const safeCover = this.deviceService.wifi.playbackSafeCoverUrl(track.coverUrl) || track.coverUrl;

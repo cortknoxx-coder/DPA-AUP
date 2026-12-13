@@ -542,8 +542,8 @@ export class DeviceWifiService {
     // Firmware parses "op" as hexadecimal string (base 16).
     const opHex = opCode.toString(16).padStart(2, '0');
     // 01=play, 03=next, 04=prev → SD must go quiet; 02=pause clears quiet.
+    // Never open SD here (no cover cache) — that races I2S and creates pops.
     if (opCode === 0x01 || opCode === 0x03 || opCode === 0x04) {
-      if (!this.lastCoverDataUrl) await this.cacheCoverDataUrl().catch(() => null);
       this.markPlaybackQuiet();
     }
     for (const root of this.commandRootsInPriorityOrder()) {
@@ -564,8 +564,7 @@ export class DeviceWifiService {
   }
 
   async selectTrack(index: number): Promise<boolean> {
-    // Warm cover from SD first, THEN lock quiet so play does not race art fetches.
-    if (!this.lastCoverDataUrl) await this.cacheCoverDataUrl().catch(() => null);
+    // Lock quiet immediately — do NOT touch SD/cover here (play-edge pops).
     this.markPlaybackQuiet();
     for (const root of this.commandRootsInPriorityOrder()) {
       try {
@@ -585,9 +584,8 @@ export class DeviceWifiService {
   }
 
   async playFile(path: string): Promise<boolean> {
-    // Bible #2 pain: SPI bus contention — isolate networking/SD walks from I2S.
-    // Warm cover from SD first, THEN lock quiet so <img>/api/art cannot open the card.
-    if (!this.lastCoverDataUrl) await this.cacheCoverDataUrl().catch(() => null);
+    // Bible #2 pain: SPI bus contention — isolate networking/SD from I2S.
+    // Cover must already be cached while idle. Never SD.open on the play edge.
     this.markPlaybackQuiet();
     for (const root of this.commandRootsInPriorityOrder()) {
       try {
