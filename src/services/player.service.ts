@@ -457,8 +457,8 @@ export class PlayerService {
 
   startWifiPolling() {
     this.stopWifiPolling();
-    // Slower while playing — soft-AP + status spam makes device audio choppy.
-    const tickMs = () => (this.isPlaying() ? 8000 : 4000);
+    // Connection service already polls status. Keep this spare poll very quiet while playing.
+    const tickMs = () => (this.isPlaying() ? 45000 : 8000);
     const poll = async () => {
       if (!this.canUseDeviceHttpControls()) {
         this.stopWifiPolling();
@@ -467,7 +467,7 @@ export class PlayerService {
       try {
         const playing = this.isPlaying();
         const status = await this.deviceService.wifi.getStatus({
-          maxAgeMs: playing ? 15000 : 5000,
+          maxAgeMs: playing ? 40000 : 5000,
           timeoutMs: 2500,
         });
         if (!status?.player) return;

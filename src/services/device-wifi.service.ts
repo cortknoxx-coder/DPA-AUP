@@ -271,10 +271,10 @@ export class DeviceWifiService {
   async getStatus(options?: { timeoutMs?: number; maxAgeMs?: number; forceRefresh?: boolean }): Promise<FirmwareStatus> {
     const playing = this.isDevicePlaying();
     const status = await this.fetchStatusJson(options?.timeoutMs ?? 5000, {
-      // While playing, reuse status a bit longer so soft-AP is not hammered — but never
-      // block an explicit forceRefresh (connect / manual sync still need a live read).
-      maxAgeMs: options?.maxAgeMs ?? (playing ? 12000 : STATUS_CACHE_WINDOW_MS),
-      forceRefresh: options?.forceRefresh,
+      // While playing, prefer a long cache so soft-AP/SD are not hammered into underruns.
+      // Ignore forceRefresh during playback — connect/manual sync can wait until idle.
+      maxAgeMs: options?.maxAgeMs ?? (playing ? 20000 : STATUS_CACHE_WINDOW_MS),
+      forceRefresh: playing ? false : options?.forceRefresh,
       preferUploadPlane: playing ? false : undefined,
     });
     if (!status) {
@@ -424,7 +424,7 @@ export class DeviceWifiService {
   }
 
   async getBookletData(): Promise<DeviceBookletPayload | null> {
-    if (!this.canBrowserReadDevicePath('/api/booklet')) return null;
+    if (this.isDevicePlaying() || !this.canBrowserReadDevicePath('/api/booklet')) return null;
     return this.fetchJsonFile('/api/booklet', normalizeDeviceBookletPayload);
   }
 
@@ -433,7 +433,7 @@ export class DeviceWifiService {
   }
 
   async getAlbumMeta(): Promise<DeviceAlbumMetaPayload | null> {
-    if (!this.canBrowserReadDevicePath('/api/album/meta')) return null;
+    if (this.isDevicePlaying() || !this.canBrowserReadDevicePath('/api/album/meta')) return null;
     return this.fetchJsonFile('/api/album/meta', normalizeDeviceAlbumMetaPayload);
   }
 
@@ -766,6 +766,7 @@ export class DeviceWifiService {
   // --- Storage & Tracks ---
 
   async getStorageInfo(): Promise<StorageStatus | null> {
+    if (this.isDevicePlaying()) return this.lastStatus()?.storage ?? null;
     try {
       const response = await fetch(`${this.baseUrl}/api/storage`, {
         cache: 'no-store',
@@ -776,16 +777,15 @@ export class DeviceWifiService {
   }
 
   async getDeviceTracks(): Promise<DeviceTrack[]> {
+    // /api/audio/tracks walks the SD directory — never during playback.
+    if (this.isDevicePlaying()) return [];
     const expectedTrackCount = Math.max(0, Number(this.lastStatus()?.storage?.trackCount || 0));
-    // Never list tracks via :81 while audio is playing — SD bus contention = pops.
     const uploadRoot = this.uploadBaseUrl();
-    const roots = this.isDevicePlaying()
-      ? [this.baseUrl]
-      : Array.from(new Set(
-          this.mainControlPlaneDown()
-            ? [uploadRoot, this.baseUrl]
-            : [this.baseUrl, uploadRoot]
-        ));
+    const roots = Array.from(new Set(
+      this.mainControlPlaneDown()
+        ? [uploadRoot, this.baseUrl]
+        : [this.baseUrl, uploadRoot]
+    ));
     for (const root of roots) {
       try {
         const tracksUrl = `${root}/api/audio/tracks`;
@@ -863,7 +863,7 @@ export class DeviceWifiService {
   }
 
   async getCapsules(): Promise<DeviceCapsuleRecord[]> {
-    if (!this.canBrowserReadDevicePath('/api/capsules')) return [];
+    if (this.isDevicePlaying() || !this.canBrowserReadDevicePath('/api/capsules')) return [];
     try {
       const url = `${this.baseUrl}/api/capsules`;
       const response = await fetch(url, this.jsonReadRequestInit(url, 4000));
@@ -885,7 +885,7 @@ export class DeviceWifiService {
       rating: number;
     }[]
   > {
-    if (this.mainControlPlaneDown()) return [];
+    if (this.mainControlPlaneDown() || this.isDevicePlaying()) return [];
     try {
       const url = `${this.baseUrl}/api/analytics`;
       const response = await fetch(url, this.jsonReadRequestInit(url, 4000));
@@ -1109,18 +1109,13 @@ export class DeviceWifiService {
   async setEqPreset(preset: EqPreset): Promise<boolean> {
     this.patchAudioPresentation({ eq: preset });
     const ok = await this.fetchCommandOk(`/api/eq?preset=${encodeURIComponent(preset)}`);
-    if (!ok) {
-      // Re-sync from device if the command failed.
-      void this.fetchStatusJson(2500, { forceRefresh: true, maxAgeMs: 0 });
-    }
+    // Do not force a status poll mid-play on failure — that pops; keep optimistic UI.
     return ok;
   }
 
   async setStereoWidth(mode: AudioWidthMode): Promise<boolean> {
     this.patchAudioPresentation({ width: mode });
-    const ok = await this.fetchCommandOk(`/api/audio/stereo-width?mode=${encodeURIComponent(mode)}`);
-    if (!ok) void this.fetchStatusJson(2500, { forceRefresh: true, maxAgeMs: 0 });
-    return ok;
+    return this.fetchCommandOk(`/api/audio/stereo-width?mode=${encodeURIComponent(mode)}`);
   }
 
   async setPlaybackMode(mode: PlaybackMode): Promise<boolean> {
@@ -1128,9 +1123,7 @@ export class DeviceWifiService {
       // Firmware currently supports only normal/repeat_one.
       if (mode !== 'normal' && mode !== 'repeat_one') return false;
       this.patchAudioPresentation({ mode });
-      const ok = await this.fetchCommandOk(`/api/mode?mode=${encodeURIComponent(mode)}`);
-      if (!ok) void this.fetchStatusJson(2500, { forceRefresh: true, maxAgeMs: 0 });
-      return ok;
+      return this.fetchCommandOk(`/api/mode?mode=${encodeURIComponent(mode)}`);
     } catch { return false; }
   }
 

@@ -847,6 +847,11 @@ export class DeviceConnectionService {
    * (fan-home, fan-album-detail, capsules, etc.) display real data instead of mock.
    */
   private async syncDeviceIntoDataService(status: FirmwareStatus) {
+    // Tracks / booklet / album meta / cover all open the SD card. Doing that
+    // mid-play shares the SPI bus with I2S and causes audible pops.
+    if (this.wifi.isDevicePlaying(status) || this.wifi.isDevicePlaying()) {
+      return;
+    }
     try {
       const tracks = await this.wifi.getDeviceTracks();
       const canReadBooklet = this.wifi.canBrowserReadDevicePath('/api/booklet');
@@ -954,7 +959,8 @@ export class DeviceConnectionService {
     const duid = status.duid || this.deviceInfo()?.serial || '';
     if (!duid) return;
     try {
-      const analytics = await this.wifi.getAnalytics();
+      // /api/analytics reads SD — skip it while a track is playing.
+      const analytics = this.wifi.isDevicePlaying(status) ? [] : await this.wifi.getAnalytics();
       const body: Record<string, any> = {
         duid,
         firmware: status.ver || '',
@@ -986,17 +992,16 @@ export class DeviceConnectionService {
     this.wifiHydrationPromise = (async () => {
       await new Promise((resolve) => setTimeout(resolve, 180));
       const playing = this.wifi.isDevicePlaying(status) || this.wifi.isDevicePlaying();
-      // Hydrate library once; while playing, refreshWifiLibrary is a no-op if tracks exist
-      // so we do not re-hit SD (pops) or clear artwork.
-      await this.refreshWifiLibrary();
-      if (!playing) {
-        await this.refreshDeviceCapsules();
-        await this.syncDeviceIntoDataService(status);
-        await this.syncLedColorsFromCover(status);
-        this.wifi.startCloudAnalyticsRelay();
-      } else {
-        await this.syncDeviceIntoDataService(status);
+      // While playing: keep soft-AP + SD almost idle. No tracks/booklet/art/analytics.
+      if (playing) {
+        void this.cloudCheckIn(status);
+        return;
       }
+      await this.refreshWifiLibrary();
+      await this.refreshDeviceCapsules();
+      await this.syncDeviceIntoDataService(status);
+      await this.syncLedColorsFromCover(status);
+      this.wifi.startCloudAnalyticsRelay();
       void this.cloudCheckIn(status);
     })().finally(() => {
       this.wifiHydrationPromise = null;
@@ -1217,8 +1222,8 @@ export class DeviceConnectionService {
 
   private wifiStatusPollDelayMs(): number {
     const status = this.wifi.lastStatus();
-    // Soft-AP + SD playback: poll less often while playing, but stay responsive.
-    if (status?.player?.playing) return 20000;
+    // Soft-AP + SD playback: keep HTTP almost idle while a track is playing.
+    if (status?.player?.playing) return 45000;
     if (this.isUploadBusy(status)) return 1500;
     if (status?.mcu?.lowMemory) return 8000;
     return 4000;
@@ -1251,7 +1256,7 @@ export class DeviceConnectionService {
     try {
       const playing = this.wifi.isDevicePlaying();
       const status = await this.wifi.getStatus({
-        maxAgeMs: playing ? 15000 : 4000,
+        maxAgeMs: playing ? 40000 : 4000,
         timeoutMs: playing ? 2500 : 5000,
       });
       this.wifiPollFailures = 0;
@@ -1260,8 +1265,8 @@ export class DeviceConnectionService {
       this.updateDeviceInfoFromStatus(status);
 
       const uploadBusy = this.isUploadBusy(status);
-      // Avoid extra SD library sweeps while playing unless we have no library yet.
-      if ((!playing && this.lastUploadBusy && !uploadBusy) || !this.deviceLibrary()) {
+      // Never refresh library/capsules/art while audio is playing — those SD reads pop.
+      if (!playing && ((this.lastUploadBusy && !uploadBusy) || !this.deviceLibrary())) {
         await this.runPostUploadRecovery(status);
       }
       this.lastUploadBusy = uploadBusy;
@@ -1319,6 +1324,7 @@ export class DeviceConnectionService {
 
   private async runPostUploadRecovery(status: FirmwareStatus) {
     if (this.postUploadRecoveryInFlight) return;
+    if (this.wifi.isDevicePlaying(status) || this.wifi.isDevicePlaying()) return;
     this.postUploadRecoveryInFlight = true;
     try {
       await this.refreshWifiLibrary();
