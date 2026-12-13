@@ -41,7 +41,8 @@ export class PlayerService {
   private readonly SNIPPET_LIMIT = 30; // seconds
 
   private canUseDeviceHttpControls(connection = this.deviceService.connectionStatus()): boolean {
-    return connection === 'wifi' || (connection === 'usb' && this.bridge.usesLocalHelperHttp());
+    return connection === 'wifi'
+      || (connection === 'usb' && this.bridge.usesLocalHelperHttp() && this.deviceService.wifi.isConnected());
   }
 
   effectiveDuration = computed(() => {

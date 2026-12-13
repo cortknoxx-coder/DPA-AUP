@@ -149,9 +149,11 @@ export class DeviceWifiService {
     }
 
     if (IS_DEV_PROXY) {
-      planes.push({ control: DEV_API_BASE, upload: DEV_UPLOAD_BASE, label: 'dev-proxy' });
-      // IDE preview ports (e.g. :63351) often lack /dpa-api — helper still reaches the DPA.
+      // Prefer the local helper first: IDE preview ports (e.g. :63351) often lack
+      // /dpa-api, and the helper fails fast when it is not running so ng-serve
+      // proxy can still win on a normal :4200 session.
       planes.push({ control: HELPER_API_BASE, upload: HELPER_UPLOAD_BASE, label: 'local-helper' });
+      planes.push({ control: DEV_API_BASE, upload: DEV_UPLOAD_BASE, label: 'dev-proxy' });
     }
 
     planes.push({
@@ -192,6 +194,24 @@ export class DeviceWifiService {
     out = out.replace(/[()']/g, '');
     out = out.replace(/[&#]/g, '_');
     return out;
+  }
+
+  /**
+   * Keep HTTP playback/volume/cmd controls alive while the portal is on USB-C
+   * Bridge. The bridge RPC alone cannot drive firmware `/api/*` commands.
+   */
+  async attachLocalHelperControlPlane(): Promise<boolean> {
+    this.lockControlPlane(HELPER_API_BASE, HELPER_UPLOAD_BASE);
+    const status = await this.fetchStatusJson(3500, { forceRefresh: true, maxAgeMs: 0 });
+    if (!status) {
+      this.clearControlPlaneLock();
+      this.isConnected.set(false);
+      this.lastStatus.set(null);
+      return false;
+    }
+    this.syncStatusSignals(status);
+    console.log(`[WiFi] Attached controls via local-helper (${HELPER_API_BASE}) for USB bridge`);
+    return true;
   }
 
   async probe(ip?: string): Promise<boolean> {
@@ -1032,37 +1052,36 @@ export class DeviceWifiService {
 
   // --- Volume & EQ ---
 
+  private async fetchCommandOk(pathWithQuery: string): Promise<boolean> {
+    for (const root of this.commandRootsInPriorityOrder()) {
+      try {
+        const response = await fetch(`${root}${pathWithQuery}`);
+        const result = await response.json();
+        if (result?.ok === true) return true;
+      } catch {
+        /* try next plane */
+      }
+    }
+    return false;
+  }
+
   async setVolume(volume: number): Promise<boolean> {
-    try {
-      const response = await fetch(`${this.baseUrl}/api/volume?level=${volume}`);
-      const result = await response.json();
-      return result.ok === true;
-    } catch { return false; }
+    return this.fetchCommandOk(`/api/volume?level=${volume}`);
   }
 
   async setEqPreset(preset: EqPreset): Promise<boolean> {
-    try {
-      const response = await fetch(`${this.baseUrl}/api/eq?preset=${preset}`);
-      const result = await response.json();
-      return result.ok === true;
-    } catch { return false; }
+    return this.fetchCommandOk(`/api/eq?preset=${preset}`);
   }
 
   async setStereoWidth(mode: AudioWidthMode): Promise<boolean> {
-    try {
-      const response = await fetch(`${this.baseUrl}/api/audio/stereo-width?mode=${mode}`);
-      const result = await response.json();
-      return result.ok === true;
-    } catch { return false; }
+    return this.fetchCommandOk(`/api/audio/stereo-width?mode=${mode}`);
   }
 
   async setPlaybackMode(mode: PlaybackMode): Promise<boolean> {
     try {
       // Firmware currently supports only normal/repeat_one.
       if (mode !== 'normal' && mode !== 'repeat_one') return false;
-      const response = await fetch(`${this.baseUrl}/api/mode?mode=${mode}`);
-      const result = await response.json();
-      return result.ok === true;
+      return this.fetchCommandOk(`/api/mode?mode=${mode}`);
     } catch { return false; }
   }
 

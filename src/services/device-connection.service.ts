@@ -215,7 +215,8 @@ export class DeviceConnectionService {
   registeredDeviceId = computed(() => this.deviceInfo()?.serial ?? null);
   deviceAccessMode = computed<DeviceAccessMode>(() => this.resolveDeviceAccessMode());
   deviceHttpAvailable = computed(() =>
-    this.connectionStatus() === 'wifi' || (this.connectionStatus() === 'usb' && this.bridge.usesHttpBridge())
+    this.connectionStatus() === 'wifi'
+    || (this.connectionStatus() === 'usb' && this.bridge.usesLocalHelperHttp() && this.wifi.isConnected())
   );
   connectionTransportLabel = computed(() => {
     if (this.isSimulationMode()) return 'Simulator';
@@ -309,7 +310,9 @@ export class DeviceConnectionService {
 
     effect(() => {
       const revision = this.wifi.contentRevision();
-      if (revision === 0 || this.connectionStatus() !== 'wifi') return;
+      const conn = this.connectionStatus();
+      if (revision === 0 || (conn !== 'wifi' && conn !== 'usb')) return;
+      if (conn === 'usb' && !this.wifi.isConnected()) return;
       const status = this.wifi.lastStatus();
       if (status) {
         void this.scheduleWifiHydration(status);
@@ -396,12 +399,28 @@ export class DeviceConnectionService {
       this.cancelWifiRecovery();
       this.connectionError.set('');
       this.stopWifiStatusPolling();
-      if (this.wifi.isConnected()) this.wifi.disconnect();
       if (this.ble.isConnected()) this.ble.disconnect();
+
+      // USB bridge RPC lists the library, but play/pause/volume still need the
+      // firmware HTTP API. Keep DeviceWifiService locked to the local helper.
+      const controlsReady = await this.wifi.attachLocalHelperControlPlane();
+      if (!controlsReady && this.wifi.isConnected()) {
+        this.wifi.disconnect();
+      }
+
       this.connectionStatus.set('usb');
       this.isSimulated.set(false);
       await this.checkDevice();
-      return this.connectionStatus() === 'usb' && !!this.deviceInfo();
+      const ok = this.connectionStatus() === 'usb' && !!this.deviceInfo();
+      if (ok && controlsReady) {
+        const status = this.wifi.lastStatus();
+        if (status) {
+          this.updateDeviceInfoFromStatus(status);
+          void this.scheduleWifiHydration(status);
+        }
+        this.startWifiStatusPolling();
+      }
+      return ok;
     } catch {
       if (!silent) {
         this.connectionError.set('The USB-C bridge is reachable, but the attached DPA did not answer cleanly.');
@@ -1151,8 +1170,14 @@ export class DeviceConnectionService {
     return 3000;
   }
 
+  private shouldPollHttpDeviceStatus(): boolean {
+    const conn = this.connectionStatus();
+    if (conn === 'wifi') return true;
+    return conn === 'usb' && this.wifi.isConnected();
+  }
+
   private scheduleNextWifiStatusPoll() {
-    if (this.connectionStatus() !== 'wifi') return;
+    if (!this.shouldPollHttpDeviceStatus()) return;
     if (this.wifiStatusPollTimer) {
       clearTimeout(this.wifiStatusPollTimer);
     }
@@ -1162,10 +1187,12 @@ export class DeviceConnectionService {
   }
 
   private async pollWifiStatus() {
-    if (this.connectionStatus() !== 'wifi') {
+    if (!this.shouldPollHttpDeviceStatus()) {
       this.stopWifiStatusPolling();
       return;
     }
+
+    const onUsbHelper = this.connectionStatus() === 'usb';
 
     try {
       const status = await this.wifi.getStatus({ maxAgeMs: 4000, timeoutMs: 5000 });
@@ -1190,23 +1217,35 @@ export class DeviceConnectionService {
         this.recordConnectionEvent(
           'disconnect',
           'Status polling stopped getting answers from the DPA and active recovery started.',
-          'wifi',
+          onUsbHelper ? 'usb' : 'wifi',
           this.wifiPollFailures
         );
       }
 
       this.connectionError.set(
-        'DPA WiFi stopped answering. Keeping the last known device UI on screen while reconnect attempts continue.'
+        onUsbHelper
+          ? 'USB helper stopped answering device HTTP controls. Keeping the last known device UI on screen while reconnect attempts continue.'
+          : 'DPA WiFi stopped answering. Keeping the last known device UI on screen while reconnect attempts continue.'
       );
 
-      const recovered = await this.wifi.autoConnect();
+      const recovered = onUsbHelper
+        ? await this.wifi.attachLocalHelperControlPlane()
+        : await this.wifi.autoConnect();
       if (recovered) {
-        this.connectionStatus.set('wifi');
+        if (!onUsbHelper) {
+          this.connectionStatus.set('wifi');
+        }
         const status = this.wifi.lastStatus();
         this.wifiPollFailures = 0;
         this.wifiRecoveryActive.set(false);
         this.connectionError.set('');
-        this.recordConnectionEvent('reconnect_success', 'Recovered WiFi during active status polling.', 'wifi');
+        this.recordConnectionEvent(
+          'reconnect_success',
+          onUsbHelper
+            ? 'Recovered USB helper HTTP controls during active status polling.'
+            : 'Recovered WiFi during active status polling.',
+          onUsbHelper ? 'usb' : 'wifi'
+        );
         if (status) {
           this.updateDeviceInfoFromStatus(status);
           await this.runPostUploadRecovery(status);
