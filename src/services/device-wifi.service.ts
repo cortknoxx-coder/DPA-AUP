@@ -842,6 +842,31 @@ export class DeviceWifiService {
     } catch { return null; }
   }
 
+  /**
+   * Ask the device to remount the SD card after a stuck sdState=error.
+   * No-ops while playing. Works once firmware with /api/sd/remount is flashed;
+   * older firmware simply returns false.
+   */
+  async remountSd(): Promise<boolean> {
+    if (this.isDevicePlaying()) return false;
+    for (const root of this.commandRootsInPriorityOrder()) {
+      try {
+        const response = await fetch(`${root}/api/sd/remount`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(8000),
+        });
+        const payload = await response.json().catch(() => null);
+        if (response.ok && payload?.ok === true) {
+          await this.fetchStatusJson(4000, { forceRefresh: true, maxAgeMs: 0 });
+          return true;
+        }
+      } catch {
+        /* try next plane */
+      }
+    }
+    return false;
+  }
+
   async getDeviceTracks(): Promise<DeviceTrack[]> {
     // /api/audio/tracks walks the SD directory — never during playback.
     if (this.isDevicePlaying()) return [];

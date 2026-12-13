@@ -1074,6 +1074,22 @@ void registerApiRoutes(AsyncWebServer& server) {
   // ── GET /api/status ────────────────────────────────────────
   auto& statusHandler = server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest* req) {
     notePortalHttpActivity();
+    // Soft self-heal: if SD fell into error while idle, try one remount.
+    // Protects against SPI contention leaving the card "error" until reboot.
+    static unsigned long _lastSdHealAt = 0;
+    if (!g_audioPlaying && !g_playing && !g_uploadInProgress
+        && (g_sdState == "error" || !g_sdMounted)
+        && (millis() - _lastSdHealAt) > 8000UL) {
+      _lastSdHealAt = millis();
+      bool ok = sdMountFast() || sdMountSlow();
+      g_sdState = ok ? "mounted" : "error";
+      if (ok) {
+        sdRefreshStats();
+        scanWavList();
+      }
+      refreshRuntimeState();
+      Serial.printf("[SD] Idle heal remount %s\n", ok ? "ok" : "failed");
+    }
     AsyncWebServerResponse* response = req->beginResponse(200, "application/json", buildStatusJson());
     response->addHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     response->addHeader("Pragma", "no-cache");
@@ -1780,6 +1796,38 @@ void registerApiRoutes(AsyncWebServer& server) {
     response->addHeader("Access-Control-Allow-Origin", "*");
     response->addHeader("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS");
     response->addHeader("Access-Control-Allow-Headers", "Content-Type, Cache-Control, Pragma");
+    req->send(response);
+  });
+
+  // ── GET /api/sd/remount ────────────────────────────────────
+  // Recover from a stuck sdState=error after upload/SPI contention.
+  // Never remount while audio is playing or an upload is in flight.
+  server.on("/api/sd/remount", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (g_audioPlaying || g_playing || g_uploadInProgress) {
+      req->send(503, "application/json",
+        "{\"ok\":false,\"error\":\"busy\",\"reason\":\"playback_or_upload\"}");
+      return;
+    }
+    bool ok = sdMountFast();
+    if (!ok) ok = sdMountSlow();
+    g_sdState = ok ? "mounted" : "error";
+    if (ok) {
+      sdRefreshStats();
+      scanWavList();
+    }
+    refreshRuntimeState();
+    String j = "{\"ok\":";
+    j += ok ? "true" : "false";
+    j += ",\"sdMounted\":";
+    j += g_sdMounted ? "true" : "false";
+    j += ",\"sdState\":\"";
+    j += escJson(g_sdState);
+    j += "\",\"trackCount\":";
+    j += String(g_wavCount);
+    j += "}";
+    AsyncWebServerResponse* response = req->beginResponse(ok ? 200 : 503, "application/json", j);
+    response->addHeader("Access-Control-Allow-Origin", "*");
+    response->addHeader("Cache-Control", "no-store");
     req->send(response);
   });
 

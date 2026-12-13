@@ -319,6 +319,7 @@ export class DeviceConnectionService {
   private lastLedSyncKey = '';
   private wifiRecoveryTask: Promise<boolean> | null = null;
   private wifiRecoveryToken = 0;
+  private lastSdRemountAttemptAt = 0;
 
   constructor() {
     // Simulator is opt-in only — user must explicitly click "Use Simulator"
@@ -1274,6 +1275,18 @@ export class DeviceConnectionService {
       this.wifiRecoveryActive.set(false);
       this.connectionError.set('');
       this.updateDeviceInfoFromStatus(status);
+
+      // If the device reports SD error while idle, ask it to remount (portal + firmware heal).
+      const sdBroken = (status.sdState === 'error' || status.degradedReason === 'sd_unavailable');
+      if (!playing && sdBroken && (Date.now() - this.lastSdRemountAttemptAt) > 10000) {
+        this.lastSdRemountAttemptAt = Date.now();
+        const remounted = await this.wifi.remountSd();
+        if (remounted) {
+          const healed = this.wifi.lastStatus();
+          if (healed) this.updateDeviceInfoFromStatus(healed);
+          await this.runPostUploadRecovery(healed || status);
+        }
+      }
 
       const uploadBusy = this.isUploadBusy(status);
       // Never refresh library/capsules/art while audio is playing — those SD reads pop.
