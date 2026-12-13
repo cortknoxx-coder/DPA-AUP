@@ -265,9 +265,37 @@ export class DeviceWifiService {
     return this.probe(DEFAULT_DEVICE_IP);
   }
 
+  /** Optimistic play window so UI/firmware guards engage before the next status poll. */
+  private playbackQuietUntil = 0;
+
   /** True when firmware reports active playback — avoid SD/upload-plane chatter. */
   isDevicePlaying(status: FirmwareStatus | null = this.lastStatus()): boolean {
+    if (Date.now() < this.playbackQuietUntil) return true;
     return status?.player?.playing === true;
+  }
+
+  /** Mark playback active immediately so /api/art and library probes stay off the SD bus. */
+  markPlaybackQuiet(ms = 20000) {
+    this.playbackQuietUntil = Date.now() + ms;
+    const prev = this.lastStatus();
+    if (!prev?.player) return;
+    if (prev.player.playing === true) return;
+    this.lastStatus.set({
+      ...prev,
+      player: { ...prev.player, playing: true },
+    });
+  }
+
+  /** Clear optimistic play quiet (pause/stop). */
+  clearPlaybackQuiet() {
+    this.playbackQuietUntil = 0;
+    const prev = this.lastStatus();
+    if (!prev?.player || prev.player.playing !== true) return;
+    // Only clear optimistic bit; next status poll will confirm real state.
+    this.lastStatus.set({
+      ...prev,
+      player: { ...prev.player, playing: false },
+    });
   }
 
   async getStatus(options?: { timeoutMs?: number; maxAgeMs?: number; forceRefresh?: boolean }): Promise<FirmwareStatus> {
@@ -510,12 +538,21 @@ export class DeviceWifiService {
   async sendCommand(opCode: number): Promise<boolean> {
     // Firmware parses "op" as hexadecimal string (base 16).
     const opHex = opCode.toString(16).padStart(2, '0');
+    // 01=play, 03=next, 04=prev → SD must go quiet; 02=pause clears quiet.
+    if (opCode === 0x01 || opCode === 0x03 || opCode === 0x04) {
+      if (!this.lastCoverDataUrl) await this.cacheCoverDataUrl().catch(() => null);
+      this.markPlaybackQuiet();
+    }
     for (const root of this.commandRootsInPriorityOrder()) {
       try {
         const response = await fetch(`${root}/api/cmd?op=${opHex}`);
         const result = await response.json();
         if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-        if (result.ok === true) return true;
+        if (result.ok === true) {
+          if (opCode === 0x02) this.clearPlaybackQuiet();
+          else if (opCode === 0x01 || opCode === 0x03 || opCode === 0x04) this.markPlaybackQuiet();
+          return true;
+        }
       } catch {
         if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
       }
@@ -524,30 +561,45 @@ export class DeviceWifiService {
   }
 
   async selectTrack(index: number): Promise<boolean> {
+    // Warm cover from SD first, THEN lock quiet so play does not race art fetches.
+    if (!this.lastCoverDataUrl) await this.cacheCoverDataUrl().catch(() => null);
+    this.markPlaybackQuiet();
     for (const root of this.commandRootsInPriorityOrder()) {
       try {
         const response = await fetch(`${root}/api/track?i=${index}`);
         const result = await response.json();
         if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-        if (result.ok === true) return true;
+        if (result.ok === true) {
+          this.markPlaybackQuiet();
+          return true;
+        }
       } catch {
         if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
       }
     }
+    this.clearPlaybackQuiet();
     return false;
   }
 
   async playFile(path: string): Promise<boolean> {
+    // Bible #2 pain: SPI bus contention — isolate networking/SD walks from I2S.
+    // Warm cover from SD first, THEN lock quiet so <img>/api/art cannot open the card.
+    if (!this.lastCoverDataUrl) await this.cacheCoverDataUrl().catch(() => null);
+    this.markPlaybackQuiet();
     for (const root of this.commandRootsInPriorityOrder()) {
       try {
         const response = await fetch(`${root}/api/audio/play?file=${encodeURIComponent(path)}`);
         const result = await response.json();
         if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-        if (result.ok === true) return true;
+        if (result.ok === true) {
+          this.markPlaybackQuiet();
+          return true;
+        }
       } catch {
         if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
       }
     }
+    this.clearPlaybackQuiet();
     return false;
   }
 
@@ -557,7 +609,10 @@ export class DeviceWifiService {
         const response = await fetch(`${root}/api/audio/stop`);
         const result = await response.json();
         if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-        if (result.ok === true) return true;
+        if (result.ok === true) {
+          this.clearPlaybackQuiet();
+          return true;
+        }
       } catch {
         if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
       }
@@ -1456,6 +1511,12 @@ export class DeviceWifiService {
 
   private syncStatusSignals(status: FirmwareStatus) {
     const normalizedStatus = this.normalizeFirmwareStatus(status);
+    // Keep SD-quiet latched while firmware says playing (Bible: throttle work during playback).
+    if (normalizedStatus.player?.playing === true) {
+      this.playbackQuietUntil = Math.max(this.playbackQuietUntil, Date.now() + 15000);
+    } else if (Date.now() >= this.playbackQuietUntil) {
+      this.playbackQuietUntil = 0;
+    }
     const prev = this.lastStatus();
     // Avoid Fan Portal flash: do not publish a new status object when nothing
     // user-visible changed (every poll was rebuilding the whole reactive tree).

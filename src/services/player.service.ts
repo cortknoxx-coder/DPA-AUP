@@ -252,8 +252,12 @@ export class PlayerService {
 
     if (this.canUseDeviceHttpControls(conn)) {
       this.markLocalPlaybackCommand();
+      // Cache cover + engage SD-quiet before any play command (SPI/I2S pops).
+      await this.deviceService.wifi.cacheCoverDataUrl().catch(() => null);
+      this.deviceService.wifi.markPlaybackQuiet();
       if (track) {
-        this.currentTrack.set(track);
+        const safeCover = this.deviceService.wifi.playbackSafeCoverUrl(track.coverUrl) || track.coverUrl;
+        this.currentTrack.set({ ...track, coverUrl: safeCover || track.coverUrl });
         this.progress.set(0);
         this.currentTime.set(0);
         // Prefer path-based play (blobId / firmware file) — index select can miss

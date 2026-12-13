@@ -491,6 +491,21 @@ static bool apiHeavyRouteCriticalPressure(
 }
 
 static bool apiRejectHeavyRequest(AsyncWebServerRequest* req, const char* scope) {
+  // Hard rule while audio is streaming: never open SD for art / metadata /
+  // directory walks. Shared SPI with I2S = audible pops. Playback control
+  // routes (status/cmd/volume/eq/play/seek) do not use this helper.
+  if (g_audioPlaying || g_playing) {
+    String j = "{\"error\":\"busy\",\"scope\":\"";
+    j += scope;
+    j += "\",\"reason\":\"playback_guard\"}";
+    AsyncWebServerResponse* response = req->beginResponse(503, "application/json", j);
+    response->addHeader("Cache-Control", "no-store");
+    response->addHeader("Retry-After", "2");
+    response->addHeader("Access-Control-Allow-Origin", "*");
+    req->send(response);
+    return true;
+  }
+
   uint32_t freeHeap = 0;
   uint32_t largestHeapBlock = 0;
   uint32_t internalFreeHeap = 0;
@@ -507,10 +522,8 @@ static bool apiRejectHeavyRequest(AsyncWebServerRequest* req, const char* scope)
     internalFreeHeap,
     internalLargestHeapBlock
   );
-  // Soft guard only: reject heavy SD routes under heap pressure, and while
-  // playing/uploading unless pressure is critical. Portal keeps art/tracks
-  // quiet mid-play; do not hard-503 every SD read (that stranded recovery).
-  if (!underPressure || (!criticalPressure && !g_audioPlaying && !g_uploadInProgress)) {
+  // Soft guard when idle: reject heavy SD routes under heap pressure.
+  if (!underPressure || (!criticalPressure && !g_uploadInProgress)) {
     return false;
   }
 

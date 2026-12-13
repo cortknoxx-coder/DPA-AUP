@@ -77,9 +77,12 @@ export class TrackListComponent {
       }
       return effectiveDeviceTracks.map((t, i) => {
         const leaf = t.filename.split('/').pop() || t.filename;
-        // Per-track art: local DataService first, then device /api/art, then album cover fallback
+        // Per-track art: local DataService first, then device /api/art, then album cover fallback.
+        // While playing, never keep a live /api/art URL in <img src> (shared SD SPI = pops).
         const localArt = localByFilename.get(leaf);
         const deviceArt = localArt || this.connectionService.wifi.trackArtUrl(t.filename);
+        const safeArt = this.connectionService.wifi.playbackSafeCoverUrl(deviceArt)
+          || (!this.connectionService.wifi.isDevicePlaying() ? deviceArt : '');
         return {
           index: i,
           title: t.title,
@@ -94,7 +97,7 @@ export class TrackListComponent {
             counts[t.filename] ??
             counts[t.filename.split('/').pop() || ''] ??
             0,
-          artworkUrl: deviceArt,
+          artworkUrl: safeArt,
           isDevice: true,
         };
       });
