@@ -754,11 +754,16 @@ String buildStatusJson() {
       g_lastUploadPath == "/art/cover.jpg" ||
       g_lastUploadPath == "/art/cover.png"
     ) && nextCoverRefreshKey != _coverRefreshKey;
-    unsigned long coverRefreshWindowMs = g_playing ? 15000UL : 5000UL;
+    // While audio is playing, NEVER touch the SD bus for cover size — that
+    // steals SPI from I2S and produces audible pops/clicks. Keep the last
+    // cached value until playback stops (or a cover upload lands).
+    unsigned long coverRefreshWindowMs = 5000UL;
     if (!g_sdMounted) {
       _coverBytesCached = 0;
       _coverBytesCheckedAt = millis();
       _coverRefreshKey = nextCoverRefreshKey;
+    } else if (g_playing && !coverWasUpdated) {
+      // freeze cache — no SD.open
     } else if (
       coverWasUpdated ||
       _coverBytesCheckedAt == 0 ||

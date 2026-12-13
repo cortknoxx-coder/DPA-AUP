@@ -155,9 +155,14 @@ export class PlayerService {
       || (!!title && t.title === title)
     );
     const albumMeta = lib?.albums?.[0];
+    // Prefer already-cached album art / data URL — never force a live /api/art hit mid-play.
     const cover = albumMeta?.artworkUrl
       || this.deviceService.wifi.preferredCoverArtUrl()
       || DEFAULT_COVER_DATA_URL;
+    // If cover still points at live device art while playing, swap to default to protect SD.
+    const safeCover = (this.deviceService.wifi.isDevicePlaying(status) && /\/api\/art(\?|$)/.test(cover))
+      ? DEFAULT_COVER_DATA_URL
+      : cover;
     const durationSec = match?.durationSec
       || Math.max(1, Math.round((status.player?.durationMs || 0) / 1000));
     const nextId = match?.id || path || 'device-now-playing';
@@ -180,7 +185,7 @@ export class PlayerService {
       artist: (status.artist || '').trim() || cur?.artist || 'Artist',
       album: (status.album || '').trim() || albumMeta?.title || cur?.album || 'Album',
       duration: durationSec,
-      coverUrl: cur?.coverUrl || cover,
+      coverUrl: cur?.coverUrl || safeCover,
       blobId: nextBlob,
     });
 
@@ -192,7 +197,7 @@ export class PlayerService {
           artist: (status.artist || '').trim() || 'Artist',
           album: (status.album || '').trim() || albumMeta?.title || 'Album',
           duration: t.durationSec,
-          coverUrl: cover,
+          coverUrl: safeCover,
           blobId: t.blobId || t.id,
         }))
       );

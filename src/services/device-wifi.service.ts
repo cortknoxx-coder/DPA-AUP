@@ -99,6 +99,8 @@ export class DeviceWifiService {
   private coverPathCache: { key: string; path: string | null; checkedAt: number } | null = null;
   /** Last cover path that verified OK — never wipe this on a failed probe during play. */
   private lastKnownGoodCoverPath: string | null = null;
+  /** In-memory cover data URL so Fan UI never re-hits /api/art mid-play (SD pops). */
+  private lastCoverDataUrl: string | null = null;
   /** Locked after a successful probe so WiFi keeps using the plane that worked. */
   private activeControlBase: string | null = null;
   private activeUploadBase: string | null = null;
@@ -350,19 +352,56 @@ export class DeviceWifiService {
 
   /** Public URL for device-hosted artwork (cache-busted). */
   coverArtUrl(path: string = '/art/cover.jpg'): string {
-    // Freeze cache-bust token while playing so <img src> does not thrash/flash.
-    const rev = this.isDevicePlaying()
-      ? (this.lastKnownGoodCoverPath || path || 'cover')
-      : this.assetCacheKey(path);
-    return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${encodeURIComponent(rev)}`;
+    // While playing, never mint a live /api/art URL — that opens SD and pops.
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl || '';
+    }
+    return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${encodeURIComponent(this.assetCacheKey(path))}`;
   }
 
-  /** Stable cover URL for UI — prefers last known good path, never blank mid-play. */
+  /** Stable cover URL for UI — prefers cached data URL while playing (no SD). */
   preferredCoverArtUrl(): string {
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl || '';
+    }
     const path = this.lastKnownGoodCoverPath
       || this.coverPathCache?.path
       || '/art/cover.jpg';
     return this.coverArtUrl(path);
+  }
+
+  /** Warm an in-memory cover so playback never needs another /api/art fetch. */
+  async cacheCoverDataUrl(path?: string): Promise<string | null> {
+    if (this.isDevicePlaying()) return this.lastCoverDataUrl;
+    if (this.lastCoverDataUrl) return this.lastCoverDataUrl;
+    const coverPath = path
+      || this.lastKnownGoodCoverPath
+      || (await this.resolveAvailableCoverArtPath())
+      || '/art/cover.jpg';
+    try {
+      // Always fetch the live device path here (idle only) — do not go through
+      // coverArtUrl()'s play-safe empty return.
+      const liveUrl = `${this.baseUrl}/api/art?path=${encodeURIComponent(coverPath)}&rev=${encodeURIComponent(this.assetCacheKey(coverPath))}`;
+      const response = await fetch(liveUrl, {
+        cache: 'force-cache',
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!response.ok) return this.lastCoverDataUrl;
+      const blob = await response.blob();
+      const dataUrl = await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+      if (dataUrl) {
+        this.lastCoverDataUrl = dataUrl;
+        this.lastKnownGoodCoverPath = coverPath;
+      }
+      return this.lastCoverDataUrl;
+    } catch {
+      return this.lastCoverDataUrl;
+    }
   }
 
   coverArtCandidateUrls(paths: string[] = ['/art/cover.jpg', '/art/cover.png']): string[] {

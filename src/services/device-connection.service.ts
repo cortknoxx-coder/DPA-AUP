@@ -768,9 +768,12 @@ export class DeviceConnectionService {
       /^dpa-test/i.test(status?.duid || '') || /^test album$/i.test(rawAlbum);
     const albumTitle = (!placeholderAlbum && rawAlbum) || creatorAlbum?.title || 'DPA Album';
     const coverPath = await this.wifi.resolveAvailableCoverArtPath();
-    const albumArt = coverPath
-      ? this.wifi.coverArtUrl(coverPath)
-      : (existing?.albums?.[0]?.artworkUrl || this.wifi.preferredCoverArtUrl());
+    // Prefer an in-memory data URL so later playback never re-fetches /api/art.
+    const cachedCover = coverPath ? await this.wifi.cacheCoverDataUrl(coverPath) : this.wifi.preferredCoverArtUrl();
+    const albumArt = cachedCover
+      || (coverPath ? this.wifi.coverArtUrl(coverPath) : '')
+      || existing?.albums?.[0]?.artworkUrl
+      || this.wifi.preferredCoverArtUrl();
     this.deviceLibrary.set({
       albums: [
         {
@@ -1000,6 +1003,8 @@ export class DeviceConnectionService {
       await this.refreshWifiLibrary();
       await this.refreshDeviceCapsules();
       await this.syncDeviceIntoDataService(status);
+      // Cache cover as a data URL BEFORE the next play so Fan UI never hits /api/art mid-song.
+      void this.wifi.cacheCoverDataUrl();
       await this.syncLedColorsFromCover(status);
       this.wifi.startCloudAnalyticsRelay();
       void this.cloudCheckIn(status);
