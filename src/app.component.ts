@@ -49,6 +49,8 @@ export class AppComponent {
     { initialValue: false }
   );
 
+  headerRuntime = this.connectionService.deviceRuntime;
+
   userInitials = computed(() => {
     const name = this.userService.userProfile().name;
     if (!name) return '';

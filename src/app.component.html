@@ -2,7 +2,7 @@
 <div class="min-h-screen text-fg-default font-sans selection:bg-accent-soft" style="background: var(--bg-canvas);">
 
   @if (!hideArtistNav()) {
-    <nav class="sticky top-0 z-50 backdrop-blur-glass" style="background: rgba(7,9,15,0.7); border-bottom: 1px solid var(--border-subtle);">
+    <nav class="sticky top-0 z-50" style="background: rgba(7,9,15,0.96); border-bottom: 1px solid var(--border-subtle);">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="flex h-14 justify-between items-center">
           <div class="flex items-center gap-6">
@@ -114,6 +114,33 @@
             </a>
           </div>
         </div>
+
+        @if (connectionService.connectionStatus() !== 'disconnected') {
+          <div class="flex h-10 items-center gap-2 overflow-x-auto border-t text-[11px]" style="border-color: var(--border-subtle);">
+            <span class="shrink-0 text-[10px] font-semibold uppercase tracking-[0.18em] text-fg-faint">Device Status</span>
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full"
+                  [class.bg-emerald-400]="connectionService.connectionStatus() === 'wifi'"
+                  [class.bg-sky-400]="connectionService.connectionStatus() === 'bluetooth'"
+                  [class.bg-teal-400]="connectionService.connectionStatus() === 'usb' && !connectionService.isSimulationMode()"
+                  [class.bg-amber-400]="connectionService.isSimulationMode()"></span>
+            <span class="shrink-0 font-medium text-fg-strong">{{ connectionService.connectionTransportLabel() }}</span>
+            @if (connectionService.deviceInfo()?.serial) {
+              <span class="shrink-0 font-mono text-fg-faint">{{ connectionService.deviceInfo()?.serial }}</span>
+            }
+            @if (headerRuntime(); as runtime) {
+              @if (runtime.degradedReason || runtime.bootState === 'degraded' || runtime.sdState === 'error') {
+                <span class="chip chip-danger shrink-0">Degraded</span>
+              }
+              <span class="chip shrink-0">Boot {{ runtime.bootState }}</span>
+              <span class="chip shrink-0">Upload {{ runtime.uploadState }}</span>
+              <span class="chip shrink-0" [class.chip-danger]="runtime.sdState === 'error'">Storage {{ runtime.sdState }}</span>
+              <span class="chip shrink-0">HTTP {{ runtime.httpMode || 'full' }}</span>
+              @if (runtime.audioVerified) {
+                <span class="chip chip-success shrink-0">Audio Verified</span>
+              }
+            }
+          </div>
+        }
       </div>
     </nav>
   }
@@ -129,7 +156,9 @@
       [class.bottom-6]="!hideArtistNav()">
       <app-device-notification-center />
     </div>
-    <app-device-hud-overlay />
+    @if (hideArtistNav()) {
+      <app-device-hud-overlay />
+    }
   }
 
   <dpa-toast-host />
