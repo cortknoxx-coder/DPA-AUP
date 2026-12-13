@@ -1107,18 +1107,30 @@ export class DeviceWifiService {
   }
 
   async setEqPreset(preset: EqPreset): Promise<boolean> {
-    return this.fetchCommandOk(`/api/eq?preset=${preset}`);
+    this.patchAudioPresentation({ eq: preset });
+    const ok = await this.fetchCommandOk(`/api/eq?preset=${encodeURIComponent(preset)}`);
+    if (!ok) {
+      // Re-sync from device if the command failed.
+      void this.fetchStatusJson(2500, { forceRefresh: true, maxAgeMs: 0 });
+    }
+    return ok;
   }
 
   async setStereoWidth(mode: AudioWidthMode): Promise<boolean> {
-    return this.fetchCommandOk(`/api/audio/stereo-width?mode=${mode}`);
+    this.patchAudioPresentation({ width: mode });
+    const ok = await this.fetchCommandOk(`/api/audio/stereo-width?mode=${encodeURIComponent(mode)}`);
+    if (!ok) void this.fetchStatusJson(2500, { forceRefresh: true, maxAgeMs: 0 });
+    return ok;
   }
 
   async setPlaybackMode(mode: PlaybackMode): Promise<boolean> {
     try {
       // Firmware currently supports only normal/repeat_one.
       if (mode !== 'normal' && mode !== 'repeat_one') return false;
-      return this.fetchCommandOk(`/api/mode?mode=${mode}`);
+      this.patchAudioPresentation({ mode });
+      const ok = await this.fetchCommandOk(`/api/mode?mode=${encodeURIComponent(mode)}`);
+      if (!ok) void this.fetchStatusJson(2500, { forceRefresh: true, maxAgeMs: 0 });
+      return ok;
     } catch { return false; }
   }
 
@@ -1413,6 +1425,9 @@ export class DeviceWifiService {
       && (a.player?.trackTitle || '') === (b.player?.trackTitle || '')
       && Math.floor((a.player?.posMs || 0) / 1000) === Math.floor((b.player?.posMs || 0) / 1000)
       && (a.audio?.volume ?? -1) === (b.audio?.volume ?? -1)
+      && (a.audio?.eq || '') === (b.audio?.eq || '')
+      && (a.audio?.width || '') === (b.audio?.width || '')
+      && (a.audio?.mode || '') === (b.audio?.mode || '')
       && (a.coverBytes ?? 0) === (b.coverBytes ?? 0)
       && (a.duid || '') === (b.duid || '')
       && (a.album || '') === (b.album || '')
@@ -1420,6 +1435,28 @@ export class DeviceWifiService {
       && (a.bootState || '') === (b.bootState || '')
       && (a.uploadState || '') === (b.uploadState || '')
       && (a.storage?.trackCount ?? -1) === (b.storage?.trackCount ?? -1);
+  }
+
+  /** Patch live audio fields so EQ / width / mode UI updates without a full poll race. */
+  patchAudioPresentation(patch: Partial<{ volume: number; eq: EqPreset; width: AudioWidthMode; mode: PlaybackMode }>) {
+    const prev = this.lastStatus();
+    if (!prev) return;
+    const base = prev.audio ?? {
+      volume: 75,
+      eq: 'flat' as EqPreset,
+      width: 'off' as AudioWidthMode,
+      mode: 'normal' as PlaybackMode,
+      a2dp: 'disconnected' as const,
+      a2dpDevice: '',
+    };
+    const nextAudio = {
+      ...base,
+      ...(patch.volume !== undefined ? { volume: this.clampPercent(patch.volume) } : {}),
+      ...(patch.eq !== undefined ? { eq: this.normalizeEqPreset(patch.eq) } : {}),
+      ...(patch.width !== undefined ? { width: this.normalizeAudioWidthMode(patch.width) } : {}),
+      ...(patch.mode !== undefined ? { mode: this.normalizePlaybackMode(patch.mode) } : {}),
+    };
+    this.lastStatus.set({ ...prev, audio: nextAudio });
   }
 
   private normalizeFirmwareStatus(status: FirmwareStatus): FirmwareStatus {

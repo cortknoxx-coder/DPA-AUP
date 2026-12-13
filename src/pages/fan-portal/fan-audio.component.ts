@@ -74,6 +74,10 @@ import { DEFAULT_COVER_DATA_URL } from '../../default-cover';
       transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
       cursor: pointer;
       white-space: nowrap;
+      position: relative;
+      z-index: 2;
+      pointer-events: auto;
+      -webkit-tap-highlight-color: transparent;
     }
 
     .preset-chip:hover {
@@ -437,28 +441,26 @@ export class FanAudioComponent {
   }
 
   async setEq(preset: EqPreset) {
-    if (this.connectionService.connectionStatus() === 'wifi' || this.connectionService.deviceHttpAvailable()) {
+    // Optimistic UI is applied inside wifiService.setEqPreset.
+    if (this.connectionService.deviceHttpAvailable()) {
       await this.wifiService.setEqPreset(preset);
-    } else {
-      await this.bleService.sendCommand(BLE_CMD.CYCLE_EQ);
+      return;
     }
-    await this.refreshStatusQuiet();
+    await this.bleService.sendCommand(BLE_CMD.CYCLE_EQ);
   }
 
   async setStereoWidth(mode: AudioWidthMode) {
     if (this.connectionService.deviceHttpAvailable()) {
       await this.wifiService.setStereoWidth(mode);
-      await this.refreshStatusQuiet();
     }
   }
 
   async setMode(mode: PlaybackMode) {
     if (this.connectionService.deviceHttpAvailable()) {
       await this.wifiService.setPlaybackMode(mode);
-    } else {
-      await this.bleService.sendCommand(BLE_CMD.CYCLE_MODE);
+      return;
     }
-    await this.refreshStatusQuiet();
+    await this.bleService.sendCommand(BLE_CMD.CYCLE_MODE);
   }
 
   async scanA2dp() {

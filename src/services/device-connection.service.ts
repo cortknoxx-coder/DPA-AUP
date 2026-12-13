@@ -95,7 +95,8 @@ export class DeviceConnectionService {
   deviceLibrary = signal<LibraryIndex | null>(null);
   deviceCapsules = signal<DeviceCapsuleRecord[]>([]);
   deviceRuntime = computed<DeviceRuntimeStatus | null>(() => {
-    if (this.connectionStatus() !== 'wifi') return null;
+    // WiFi soft-AP and USB helper both publish firmware status through DeviceWifiService.
+    if (!this.deviceHttpAvailable()) return null;
     const status = this.wifi.lastStatus();
     if (!status) return null;
     return {
@@ -114,7 +115,7 @@ export class DeviceConnectionService {
   });
   deviceRuntimeMessage = computed(() => this.describeRuntime(this.deviceRuntime()));
   deviceStatus = computed<FirmwareStatus | null>(() =>
-    this.connectionStatus() === 'wifi' ? this.wifi.lastStatus() : null
+    this.deviceHttpAvailable() ? this.wifi.lastStatus() : null
   );
   connectedAlbum = computed<ConnectedAlbumPresentation | null>(() => {
     const library = this.deviceLibrary();
