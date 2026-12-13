@@ -371,17 +371,23 @@ export class FanAlbumDetailComponent {
 
   handleAlbumCoverError(event: Event) {
     const localArtwork = this.albumMetadata()?.artworkUrl || '';
-    const liveCandidates = this.connectionService.connectionStatus() === 'wifi'
+    const playing = this.wifi.isDevicePlaying();
+    const liveCandidates = (!playing && this.connectionService.deviceHttpAvailable())
       ? this.wifi.coverArtCandidateUrls()
       : [];
-    this.advanceImageFallback(event, [...liveCandidates, localArtwork, this.defaultCover].filter(Boolean));
+    this.advanceImageFallback(event, [
+      ...liveCandidates,
+      this.wifi.playbackSafeCoverUrl(localArtwork),
+      this.defaultCover,
+    ].filter(Boolean));
   }
 
   handleTrackArtError(event: Event, trackId: string) {
     const path = this.firmwarePathByTrackId()[trackId];
+    const playing = this.wifi.isDevicePlaying();
     this.advanceImageFallback(event, [
-      ...(path ? this.wifi.trackArtCandidateUrls(path) : []),
-      this.albumCoverUrl(),
+      ...((!playing && path) ? this.wifi.trackArtCandidateUrls(path) : []),
+      this.wifi.playbackSafeCoverUrl(this.albumCoverUrl()),
       this.defaultCover,
     ].filter(Boolean));
   }

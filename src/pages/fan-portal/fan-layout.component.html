@@ -128,7 +128,7 @@
       <div class="h-[4.5rem] lg:h-20 px-3 sm:px-6 flex items-center gap-3 max-w-7xl mx-auto relative">
         <!-- Zone 1: art + meta -->
         <div class="flex items-center gap-3 w-[38%] sm:w-56 lg:w-64 min-w-0">
-          <img [src]="track.coverUrl || connectionService.wifi.preferredCoverArtUrl() || defaultCover"
+          <img [src]="playerCoverUrl(track.coverUrl)"
                class="h-11 w-11 lg:h-12 lg:w-12 rounded-md object-cover shadow-md shrink-0"
                (error)="handlePlayerArtworkError($event, track.coverUrl)" alt="">
           <div class="min-w-0">

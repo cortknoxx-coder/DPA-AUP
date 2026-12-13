@@ -380,8 +380,8 @@ export class FanAudioComponent {
   });
 
   nowPlayingArt = computed(() =>
-    this.playerService.currentTrack()?.coverUrl
-    || this.connectionService.connectedAlbum()?.artworkUrl
+    this.wifiService.playbackSafeCoverUrl(this.playerService.currentTrack()?.coverUrl)
+    || this.wifiService.playbackSafeCoverUrl(this.connectionService.connectedAlbum()?.artworkUrl)
     || this.wifiService.preferredCoverArtUrl()
     || this.defaultCover
   );

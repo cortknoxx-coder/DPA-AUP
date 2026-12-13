@@ -110,19 +110,28 @@ export class FanLayoutComponent {
     if (Number.isFinite(value)) void this.playerService.setVolume(value);
   }
 
+  playerCoverUrl(coverUrl?: string | null): string {
+    return this.connectionService.wifi.playbackSafeCoverUrl(coverUrl)
+      || this.connectionService.wifi.preferredCoverArtUrl()
+      || this.defaultCover;
+  }
+
   handleAlbumArtworkError(event: Event, artworkUrl?: string) {
+    const playing = this.connectionService.wifi.isDevicePlaying();
     const candidates = [
-      ...(this.connectionService.connectionStatus() === 'wifi' ? this.connectionService.wifi.coverArtCandidateUrls() : []),
-      artworkUrl || '',
+      ...(playing ? [] : this.connectionService.wifi.coverArtCandidateUrls()),
+      ...(playing ? [] : [artworkUrl || '']),
+      this.connectionService.wifi.playbackSafeCoverUrl(artworkUrl),
       this.defaultCover,
     ].filter(Boolean);
     this.advanceImageFallback(event, candidates);
   }
 
   handlePlayerArtworkError(event: Event, artworkUrl?: string) {
+    const playing = this.connectionService.wifi.isDevicePlaying();
     this.advanceImageFallback(event, [
-      ...(this.connectionService.connectionStatus() === 'wifi' ? this.connectionService.wifi.coverArtCandidateUrls() : []),
-      artworkUrl || '',
+      ...(playing ? [] : this.connectionService.wifi.coverArtCandidateUrls()),
+      this.connectionService.wifi.playbackSafeCoverUrl(artworkUrl),
       this.defaultCover,
     ].filter(Boolean));
   }

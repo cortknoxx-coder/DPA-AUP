@@ -128,9 +128,10 @@ export class FanHomeComponent {
   }
 
   handleAlbumArtworkError(event: Event, artworkUrl?: string) {
+    const playing = this.connectionService.wifi.isDevicePlaying();
     const candidates = [
-      ...(this.connectionService.deviceHttpAvailable() ? this.connectionService.wifi.coverArtCandidateUrls() : []),
-      artworkUrl || '',
+      ...(playing ? [] : this.connectionService.wifi.coverArtCandidateUrls()),
+      this.connectionService.wifi.playbackSafeCoverUrl(artworkUrl),
       this.defaultCover,
     ].filter(Boolean);
     this.advanceImageFallback(event, candidates);

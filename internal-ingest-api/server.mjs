@@ -1518,27 +1518,47 @@ function normalizeBridgeTrack(track, index) {
 }
 
 async function fetchDeviceStatus() {
-  const candidates = [
-    `${DEVICE_HTTP_ORIGIN}/api/status`,
-    `${DEVICE_UPLOAD_ORIGIN}/api/status`,
-  ];
-  for (const url of candidates) {
-    try {
-      const response = await fetch(url, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(4000),
-        cache: 'no-store',
-      });
-      if (!response.ok) continue;
-      return response.json();
-    } catch {
-      // Try the next status plane.
+  // Prefer main :80 only first. Port :81 shares the SD SPI bus with audio —
+  // probing it while a track plays causes pops/clicks.
+  const mainUrl = `${DEVICE_HTTP_ORIGIN}/api/status`;
+  try {
+    const response = await fetch(mainUrl, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    });
+    if (response.ok) {
+      const status = await response.json();
+      return status;
     }
+  } catch {
+    // Fall through to upload plane only when main is down.
+  }
+
+  try {
+    const response = await fetch(`${DEVICE_UPLOAD_ORIGIN}/api/status`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    });
+    if (response.ok) return response.json();
+  } catch {
+    // no status plane answered
   }
   throw new Error('device status failed');
 }
 
 async function fetchDeviceTracks() {
+  // Never list tracks via a second plane while the device reports playing.
+  try {
+    const status = await fetchDeviceStatus().catch(() => null);
+    if (status?.player?.playing) {
+      return [];
+    }
+  } catch {
+    // continue
+  }
+
   const candidates = [
     `${DEVICE_HTTP_ORIGIN}/api/audio/tracks`,
     `${DEVICE_HTTP_ORIGIN}/api/audio/wavs`,

@@ -1227,8 +1227,8 @@ export class DeviceConnectionService {
 
   private wifiStatusPollDelayMs(): number {
     const status = this.wifi.lastStatus();
-    // Soft-AP + SD playback: keep HTTP almost idle while a track is playing.
-    if (status?.player?.playing) return 45000;
+    // Soft-AP + SD playback: stay nearly silent while a track is playing.
+    if (status?.player?.playing) return 90000;
     if (this.isUploadBusy(status)) return 1500;
     if (status?.mcu?.lowMemory) return 8000;
     return 4000;
@@ -1261,7 +1261,7 @@ export class DeviceConnectionService {
     try {
       const playing = this.wifi.isDevicePlaying();
       const status = await this.wifi.getStatus({
-        maxAgeMs: playing ? 40000 : 4000,
+        maxAgeMs: playing ? 60000 : 4000,
         timeoutMs: playing ? 2500 : 5000,
       });
       this.wifiPollFailures = 0;

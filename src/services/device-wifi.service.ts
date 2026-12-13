@@ -275,7 +275,7 @@ export class DeviceWifiService {
     const status = await this.fetchStatusJson(options?.timeoutMs ?? 5000, {
       // While playing, prefer a long cache so soft-AP/SD are not hammered into underruns.
       // Ignore forceRefresh during playback — connect/manual sync can wait until idle.
-      maxAgeMs: options?.maxAgeMs ?? (playing ? 20000 : STATUS_CACHE_WINDOW_MS),
+      maxAgeMs: options?.maxAgeMs ?? (playing ? 60000 : STATUS_CACHE_WINDOW_MS),
       forceRefresh: playing ? false : options?.forceRefresh,
       preferUploadPlane: playing ? false : undefined,
     });
@@ -405,6 +405,11 @@ export class DeviceWifiService {
   }
 
   coverArtCandidateUrls(paths: string[] = ['/art/cover.jpg', '/art/cover.png']): string[] {
+    // Never hand the UI live /api/art URLs while playing — img error fallbacks
+    // were re-hitting SD and causing pops/clicks.
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl ? [this.lastCoverDataUrl] : [];
+    }
     return paths.map((path) => this.coverArtUrl(path));
   }
 
@@ -445,11 +450,29 @@ export class DeviceWifiService {
   }
 
   trackArtCandidateUrls(trackFilename: string): string[] {
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl ? [this.lastCoverDataUrl] : [];
+    }
     const base = trackFilename.split('/').pop() || trackFilename;
     const stem = base.replace(/\.(wav|dpa|WAV|DPA)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'track';
     return ['jpg', 'png', 'webp'].map((ext) =>
       `${this.baseUrl}/api/art?path=${encodeURIComponent(`/art/${stem}.${ext}`)}&rev=${this.assetCacheKey(`/art/${stem}.${ext}`)}`
     );
+  }
+
+  /** True when a URL would hit the device art endpoint (SD). */
+  isLiveDeviceArtUrl(url: string | null | undefined): boolean {
+    if (!url) return false;
+    if (url.startsWith('data:')) return false;
+    return /\/api\/art(\?|$)/.test(url) || /\/device-api\/api\/art(\?|$)/.test(url) || /\/dpa-api\/api\/art(\?|$)/.test(url);
+  }
+
+  /** Safe cover for UI while playing — never a live device art URL. */
+  playbackSafeCoverUrl(preferred?: string | null): string {
+    if (preferred && !this.isLiveDeviceArtUrl(preferred)) return preferred;
+    if (this.lastCoverDataUrl) return this.lastCoverDataUrl;
+    if (!this.isDevicePlaying() && preferred) return preferred;
+    return '';
   }
 
   async getFanData(): Promise<any> {

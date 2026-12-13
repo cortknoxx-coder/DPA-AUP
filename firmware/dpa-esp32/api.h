@@ -491,6 +491,18 @@ static bool apiHeavyRouteCriticalPressure(
 }
 
 static bool apiRejectHeavyRequest(AsyncWebServerRequest* req, const char* scope) {
+  // Hard rule: while audio is streaming, never open the SD bus for art/tracks/
+  // analytics/booklet/etc. Shared SPI with I2S = audible pops/clicks.
+  if (g_audioPlaying || g_playing) {
+    String j = "{\"error\":\"busy\",\"scope\":\"" + String(scope) + "\",\"reason\":\"playback_guard\"}";
+    AsyncWebServerResponse* response = req->beginResponse(503, "application/json", j);
+    response->addHeader("Cache-Control", "no-store");
+    response->addHeader("Retry-After", "2");
+    response->addHeader("Access-Control-Allow-Origin", "*");
+    req->send(response);
+    return true;
+  }
+
   uint32_t freeHeap = 0;
   uint32_t largestHeapBlock = 0;
   uint32_t internalFreeHeap = 0;
@@ -507,7 +519,7 @@ static bool apiRejectHeavyRequest(AsyncWebServerRequest* req, const char* scope)
     internalFreeHeap,
     internalLargestHeapBlock
   );
-  if (!underPressure || (!criticalPressure && !g_audioPlaying && !g_uploadInProgress)) {
+  if (!underPressure || (!criticalPressure && !g_uploadInProgress)) {
     return false;
   }
 
@@ -1431,6 +1443,7 @@ void registerApiRoutes(AsyncWebServer& server) {
   // ── GET /api/audio/wavs ────────────────────────────────────
   // Legacy alias for older clients — returns the same playable list payload.
   server.on("/api/audio/wavs", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (apiRejectHeavyRequest(req, "wavs")) return;
     if (!g_sdMounted) {
       req->send(503, "application/json", "{\"error\":\"sd not mounted\"}");
       return;
@@ -1462,6 +1475,7 @@ void registerApiRoutes(AsyncWebServer& server) {
     req->send(response);
   });
   server.on("/api/art-exists", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (apiRejectHeavyRequest(req, "art-exists")) return;
     if (!req->hasParam("path")) {
       req->send(400, "application/json", "{\"error\":\"path required\"}");
       return;
@@ -1509,6 +1523,7 @@ void registerApiRoutes(AsyncWebServer& server) {
 
   // ── GET /api/sd/files?dir=/ ────────────────────────── [ADMIN]
   server.on("/api/sd/files", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (apiRejectHeavyRequest(req, "sd_files")) return;
     if (!g_adminMode) {
       req->send(403, "application/json", "{\"error\":\"admin mode required\"}");
       return;

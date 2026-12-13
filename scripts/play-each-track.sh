@@ -57,11 +57,8 @@ for i, (path, title) in enumerate(paths, 1):
     print(f"    {path}")
     enc = urllib.parse.quote(path, safe="/")
     get(f"{base}/api/audio/play?file={enc}")
+    # Stay completely quiet mid-play — no status/art/tracks probes (pops).
     time.sleep(seconds)
-    try:
-        get(f"{base}/api/status", timeout=3)
-    except Exception:
-        pass
 
 print(f"\nDone — played {len(paths)} tracks.")
 PY
