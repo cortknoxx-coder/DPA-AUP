@@ -1,5 +1,6 @@
 #!/bin/bash
 # Play every track on the connected DPA, one after another.
+# Works on macOS bash 3.2 (no mapfile) and Linux.
 # Prefer local helper (npm run dev), else soft-AP 192.168.4.1
 set -euo pipefail
 
@@ -25,27 +26,42 @@ pick_base() {
 BASE="$(pick_base)"
 echo "Using $BASE"
 echo "Fetching tracks…"
-TRACKS_JSON="$(curl -fsS -m 8 "$BASE/api/audio/tracks")"
-mapfile -t PATHS < <(python3 -c 'import json,sys; d=json.loads(sys.argv[1]);
-paths=[t.get("path") or t.get("file") or "" for t in d.get("tracks") or []]
-paths=[p for p in paths if p]
-if not paths: raise SystemExit("No tracks on device")
-print("\n".join(paths))' "$TRACKS_JSON")
 
-echo "Found ${#PATHS[@]} tracks. Playing each for ${SECONDS_PER_TRACK}s…"
-i=0
-for path in "${PATHS[@]}"; do
-  i=$((i+1))
-  title="$(basename "$path" | sed -E 's/\.(wav|dpa)$//I; s/_/ /g')"
-  echo
-  echo "[$i/${#PATHS[@]}] ▶ $title"
-  echo "    $path"
-  enc="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=\"/\"))' "$path")"
-  curl -fsS -m 8 "$BASE/api/audio/play?file=$enc" >/dev/null
-  # Keep mid-play traffic quiet — only a light status read near the end
-  sleep "$SECONDS_PER_TRACK"
-  curl -fsS -m 3 "$BASE/api/status" >/dev/null || true
-done
+# Pure Python driver — avoids macOS bash 3.2 missing `mapfile`.
+SECONDS_PER_TRACK="$SECONDS_PER_TRACK" BASE="$BASE" python3 - <<'PY'
+import json, os, time, urllib.parse, urllib.request
 
-echo
-echo "Done — played ${#PATHS[@]} tracks."
+base = os.environ["BASE"].rstrip("/")
+seconds = float(os.environ.get("SECONDS_PER_TRACK", "12"))
+
+def get(url, timeout=8):
+    req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return res.read()
+
+tracks_raw = get(f"{base}/api/audio/tracks")
+data = json.loads(tracks_raw.decode("utf-8", errors="replace"))
+paths = []
+for t in data.get("tracks") or []:
+    path = (t.get("path") or t.get("file") or "").strip()
+    if path:
+        paths.append((path, t.get("title") or path.rsplit("/", 1)[-1]))
+
+if not paths:
+    raise SystemExit("No tracks on device")
+
+print(f"Found {len(paths)} tracks. Playing each for {seconds:g}s…")
+for i, (path, title) in enumerate(paths, 1):
+    label = title.replace("_", " ")
+    print(f"\n[{i}/{len(paths)}] ▶ {label}")
+    print(f"    {path}")
+    enc = urllib.parse.quote(path, safe="/")
+    get(f"{base}/api/audio/play?file={enc}")
+    time.sleep(seconds)
+    try:
+        get(f"{base}/api/status", timeout=3)
+    except Exception:
+        pass
+
+print(f"\nDone — played {len(paths)} tracks.")
+PY
