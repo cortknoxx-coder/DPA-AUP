@@ -38,11 +38,33 @@ export class PlayerService {
 
   private timer: any;
   private wifiPollTimer: any;
+  private volumeSendTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Ignore remote volume while the user is dragging / recently adjusted the slider. */
+  private volumeHoldUntil = 0;
   private readonly SNIPPET_LIMIT = 30; // seconds
+  private readonly VOLUME_HOLD_MS = 2500;
+  private readonly VOLUME_DEBOUNCE_MS = 200;
 
   private canUseDeviceHttpControls(connection = this.deviceService.connectionStatus()): boolean {
     return connection === 'wifi'
       || (connection === 'usb' && this.bridge.usesLocalHelperHttp() && this.deviceService.wifi.isConnected());
+  }
+
+  private applyRemoteVolume(level: number | undefined) {
+    if (level === undefined || !Number.isFinite(level)) return;
+    if (Date.now() < this.volumeHoldUntil) return;
+    this.volume.set(Math.max(0, Math.min(100, Math.round(level))));
+  }
+
+  private queueDeviceVolume(level: number) {
+    if (this.volumeSendTimer) clearTimeout(this.volumeSendTimer);
+    this.volumeSendTimer = setTimeout(() => {
+      this.volumeSendTimer = null;
+      const conn = this.deviceService.connectionStatus();
+      if (!this.canUseDeviceHttpControls(conn)) return;
+      // Send the latest held value once — avoids flooding ESP32 soft-AP during drag.
+      void this.deviceService.wifi.setVolume(this.volume());
+    }, this.VOLUME_DEBOUNCE_MS);
   }
 
   effectiveDuration = computed(() => {
@@ -59,9 +81,7 @@ export class PlayerService {
 
       this.isPlaying.set(status.player.playing);
       this.currentTime.set(Math.floor(status.player.posMs / 1000));
-      if (status.audio?.volume !== undefined) {
-        this.volume.set(status.audio.volume);
-      }
+      this.applyRemoteVolume(status.audio?.volume);
       const duration = this.effectiveDuration();
       if (duration > 0) {
         this.progress.set((this.currentTime() / duration) * 100);
@@ -75,9 +95,7 @@ export class PlayerService {
 
       this.isPlaying.set(status.player.playing);
       this.currentTime.set(Math.floor(status.player.posMs / 1000));
-      if (status.audio?.volume !== undefined) {
-        this.volume.set(status.audio.volume);
-      }
+      this.applyRemoteVolume(status.audio?.volume);
       const duration = this.effectiveDuration();
       if (duration > 0) {
         this.progress.set((this.currentTime() / duration) * 100);
@@ -267,9 +285,10 @@ export class PlayerService {
   async volumeUp() {
     const newVol = Math.min(100, this.volume() + 5);
     this.volume.set(newVol);
+    this.volumeHoldUntil = Date.now() + this.VOLUME_HOLD_MS;
     const conn = this.deviceService.connectionStatus();
     if (this.canUseDeviceHttpControls(conn)) {
-      await this.deviceService.wifi.setVolume(newVol);
+      this.queueDeviceVolume(newVol);
     } else if (conn === 'bluetooth') {
       await this.deviceService.ble.sendCommand(BLE_CMD.VOLUME_UP);
     }
@@ -278,19 +297,22 @@ export class PlayerService {
   async volumeDown() {
     const newVol = Math.max(0, this.volume() - 5);
     this.volume.set(newVol);
+    this.volumeHoldUntil = Date.now() + this.VOLUME_HOLD_MS;
     const conn = this.deviceService.connectionStatus();
     if (this.canUseDeviceHttpControls(conn)) {
-      await this.deviceService.wifi.setVolume(newVol);
+      this.queueDeviceVolume(newVol);
     } else if (conn === 'bluetooth') {
       await this.deviceService.ble.sendCommand(BLE_CMD.VOLUME_DOWN);
     }
   }
 
   async setVolume(vol: number) {
-    this.volume.set(vol);
+    const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+    this.volume.set(clamped);
+    this.volumeHoldUntil = Date.now() + this.VOLUME_HOLD_MS;
     const conn = this.deviceService.connectionStatus();
     if (this.canUseDeviceHttpControls(conn)) {
-      await this.deviceService.wifi.setVolume(vol);
+      this.queueDeviceVolume(clamped);
     }
   }
 
@@ -311,7 +333,9 @@ export class PlayerService {
 
   startWifiPolling() {
     this.stopWifiPolling();
-    this.wifiPollTimer = setInterval(async () => {
+    // Slower while playing — soft-AP + status spam makes device audio choppy.
+    const tickMs = () => (this.isPlaying() ? 8000 : 4000);
+    const poll = async () => {
       if (!this.canUseDeviceHttpControls()) {
         this.stopWifiPolling();
         return;
@@ -319,17 +343,14 @@ export class PlayerService {
       try {
         const playing = this.isPlaying();
         const status = await this.deviceService.wifi.getStatus({
-          maxAgeMs: playing ? 12000 : 5000,
+          maxAgeMs: playing ? 15000 : 5000,
           timeoutMs: 2500,
         });
         if (!status?.player) return;
 
         this.isPlaying.set(status.player.playing);
         this.currentTime.set(Math.floor((status.player.posMs ?? 0) / 1000));
-
-        if (status.audio?.volume !== undefined) {
-          this.volume.set(status.audio.volume);
-        }
+        this.applyRemoteVolume(status.audio?.volume);
 
         const duration = this.effectiveDuration();
         if (duration > 0) {
@@ -351,13 +372,18 @@ export class PlayerService {
         }
       } catch {
         // network hiccup — keep polling
+      } finally {
+        if (this.wifiPollTimer !== null) {
+          this.wifiPollTimer = setTimeout(() => { void poll(); }, tickMs());
+        }
       }
-    }, 2000);
+    };
+    this.wifiPollTimer = setTimeout(() => { void poll(); }, 500);
   }
 
   private stopWifiPolling() {
     if (this.wifiPollTimer) {
-      clearInterval(this.wifiPollTimer);
+      clearTimeout(this.wifiPollTimer);
       this.wifiPollTimer = null;
     }
   }
