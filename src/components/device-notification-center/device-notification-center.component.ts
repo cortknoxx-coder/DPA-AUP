@@ -70,10 +70,17 @@ export class DeviceNotificationCenterComponent {
 
       // Terminal errors only. Retry progress lives on connectionProgress and must not
       // spawn a new toast every ~5s (that looked like the whole portal restarting).
+      // Also skip USB-helper noise while a live session is already connected.
+      const skipOptionalNoise = connectionStatus !== 'disconnected' && (
+        connectionError.toLowerCase().includes('local bridge')
+        || connectionError.toLowerCase().includes('usb helper')
+        || connectionError.toLowerCase().includes('already on wifi')
+      );
       if (
         connectionError &&
         connectionError !== this.lastConnectionError &&
         !connectionError.startsWith('Still trying to reach the DPA')
+        && !skipOptionalNoise
       ) {
         this.push('error', 'Connection Alert', connectionError);
       }

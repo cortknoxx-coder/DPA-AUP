@@ -42,7 +42,7 @@ import { isHostedHttps } from '../../dpa-device-http';
           </div>
           <div class="text-left flex-1">
             <h3 class="font-semibold text-white">{{ isHostedPortal ? 'Cloud Relay' : 'USB-C Bridge' }}</h3>
-            <p class="text-xs text-slate-400">{{ isHostedPortal ? 'Best when the DPA has an authenticated cloud session through Vercel.' : 'Best for creator uploads, transfer verification, and desktop workflows.' }}</p>
+            <p class="text-xs text-slate-400">{{ isHostedPortal ? 'Best when the DPA has an authenticated cloud session through Vercel.' : 'Starts with npm run dev — plug in USB if WiFi is awkward. Prefer WiFi when you are already on the DPA network.' }}</p>
           </div>
         </button>
 
@@ -148,8 +148,7 @@ export class CreatorConnectComponent {
   private async autoProbeDevice() {
     this.autoProbing.set(true);
     try {
-      const bridgeOk = await this.deviceService.connectToBridge({ silent: true });
-      if (bridgeOk) return;
+      // Prefer WiFi / detect (helper-backed) first — USB is fallback only.
       const ok = await this.deviceService.detectConnectedDevice({ silent: true, preferCurrent: false });
       if (ok) return;
     } catch {

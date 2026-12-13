@@ -83,7 +83,7 @@ export class FanAuthComponent {
       const success = await this.deviceService.connectViaWifi(undefined, { fallbackToUsb: true });
       if (!success) {
         this.wifiError.set(
-          'Could not reach the DPA over WiFi. Join the DPA SSID (or same home WiFi), or run `npm run bridge` on this computer and tap USB-C Bridge.'
+          'Could not reach the DPA over WiFi. Join the DPA WiFi on this computer, then tap WiFi / Same LAN again. USB works automatically when you start with npm run dev.'
         );
       }
     } finally {

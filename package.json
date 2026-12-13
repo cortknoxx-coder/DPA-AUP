@@ -5,7 +5,8 @@
   "description": "DPA Creator & Fan Portal — Angular 21 web app + Vercel cloud backend for Digital Playback Asset devices",
   "type": "module",
   "scripts": {
-    "dev": "ng serve",
+    "dev": "node scripts/dev-with-helper.mjs",
+    "dev:app": "ng serve",
     "build": "ng build && node scripts/patch-dpa-internal-api-meta.mjs",
     "preview": "ng serve --configuration=production",
     "ingest:server": "node internal-ingest-api/server.mjs",

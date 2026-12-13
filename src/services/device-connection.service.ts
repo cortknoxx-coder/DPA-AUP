@@ -69,7 +69,15 @@ export class DeviceConnectionService {
   connectionProgress = signal<string>('');
   connectionBusy = signal<ConnectionAction | null>(null);
   /** Prefer terminal error; fall back to quiet progress text for HUD/banners. */
-  connectionStatusMessage = computed(() => this.connectionError() || this.connectionProgress());
+  connectionStatusMessage = computed(() => {
+    const err = this.connectionError();
+    const progress = this.connectionProgress();
+    // Hide USB-helper noise while a live WiFi/USB session is already working.
+    if (err && this.connectionStatus() !== 'disconnected' && this.isOptionalPathNoise(err)) {
+      return progress;
+    }
+    return err || progress;
+  });
 
   // --- Device-Sourced State ---
   deviceInfo = signal<DpaDeviceInfo | null>(null);
@@ -468,9 +476,27 @@ export class DeviceConnectionService {
       return this.refreshBridgeConnection(options?.silent === true);
     }
     if (!options?.silent) {
-      this.connectionError.set('Failed to connect to the DPA local bridge. Start the helper on this computer, then retry the USB-C Bridge path.');
+      // Already on WiFi? USB is optional — don't paint a red failure over a working session.
+      if (this.connectionStatus() === 'wifi') {
+        this.connectionError.set('');
+        this.connectionProgress.set('Already on WiFi — USB is optional. Restart with npm run dev if you still want USB.');
+        return false;
+      }
+      this.connectionError.set(
+        'USB helper is not running. Stop the portal, run npm run dev once (it starts WiFi + USB together), then retry — or just use WiFi Direct.'
+      );
     }
     return false;
+  }
+
+  private isOptionalPathNoise(message: string): boolean {
+    const lower = message.toLowerCase();
+    return lower.includes('local bridge')
+      || lower.includes('usb helper')
+      || lower.includes('usb-c')
+      || lower.includes('npm run bridge')
+      || lower.includes('npm run dev')
+      || lower.includes('already on wifi');
   }
 
   // --- BLE Connection ---
@@ -577,7 +603,7 @@ export class DeviceConnectionService {
 
       if (!options?.silent) {
         this.connectionError.set(
-          'Could not reach DPA over WiFi. Join the DPA network (or same LAN), or start the USB helper (`npm run bridge`) and use USB-C Bridge.'
+          'Could not reach the DPA over WiFi. Join the DPA WiFi network on this computer, then tap WiFi Direct again. (USB works automatically when you start with npm run dev.)'
         );
       }
       return false;
@@ -606,7 +632,7 @@ export class DeviceConnectionService {
     if (bleOk) return true;
 
     this.connectionError.set(
-      `Found device ${duid} via NFC but could not connect. Join the DPA WiFi, or run \`npm run bridge\` and use USB-C Bridge.`
+      `Found device ${duid} via NFC but could not finish connecting. Join the DPA WiFi and tap WiFi Direct, or restart with npm run dev and try USB-C.`
     );
     return false;
   }
