@@ -491,18 +491,6 @@ static bool apiHeavyRouteCriticalPressure(
 }
 
 static bool apiRejectHeavyRequest(AsyncWebServerRequest* req, const char* scope) {
-  // Hard rule: while audio is streaming, never open the SD bus for art/tracks/
-  // analytics/booklet/etc. Shared SPI with I2S = audible pops/clicks.
-  if (g_audioPlaying || g_playing) {
-    String j = "{\"error\":\"busy\",\"scope\":\"" + String(scope) + "\",\"reason\":\"playback_guard\"}";
-    AsyncWebServerResponse* response = req->beginResponse(503, "application/json", j);
-    response->addHeader("Cache-Control", "no-store");
-    response->addHeader("Retry-After", "2");
-    response->addHeader("Access-Control-Allow-Origin", "*");
-    req->send(response);
-    return true;
-  }
-
   uint32_t freeHeap = 0;
   uint32_t largestHeapBlock = 0;
   uint32_t internalFreeHeap = 0;
@@ -519,7 +507,10 @@ static bool apiRejectHeavyRequest(AsyncWebServerRequest* req, const char* scope)
     internalFreeHeap,
     internalLargestHeapBlock
   );
-  if (!underPressure || (!criticalPressure && !g_uploadInProgress)) {
+  // Soft guard only: reject heavy SD routes under heap pressure, and while
+  // playing/uploading unless pressure is critical. Portal keeps art/tracks
+  // quiet mid-play; do not hard-503 every SD read (that stranded recovery).
+  if (!underPressure || (!criticalPressure && !g_audioPlaying && !g_uploadInProgress)) {
     return false;
   }
 
@@ -1074,22 +1065,8 @@ void registerApiRoutes(AsyncWebServer& server) {
   // ── GET /api/status ────────────────────────────────────────
   auto& statusHandler = server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest* req) {
     notePortalHttpActivity();
-    // Soft self-heal: if SD fell into error while idle, try one remount.
-    // Protects against SPI contention leaving the card "error" until reboot.
-    static unsigned long _lastSdHealAt = 0;
-    if (!g_audioPlaying && !g_playing && !g_uploadInProgress
-        && (g_sdState == "error" || !g_sdMounted)
-        && (millis() - _lastSdHealAt) > 8000UL) {
-      _lastSdHealAt = millis();
-      bool ok = sdMountFast() || sdMountSlow();
-      g_sdState = ok ? "mounted" : "error";
-      if (ok) {
-        sdRefreshStats();
-        scanWavList();
-      }
-      refreshRuntimeState();
-      Serial.printf("[SD] Idle heal remount %s\n", ok ? "ok" : "failed");
-    }
+    // Remount is explicit via GET /api/sd/remount — do not remount inside
+    // every status poll (that can thrash a recovering card).
     AsyncWebServerResponse* response = req->beginResponse(200, "application/json", buildStatusJson());
     response->addHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     response->addHeader("Pragma", "no-cache");

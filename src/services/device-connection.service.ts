@@ -320,6 +320,7 @@ export class DeviceConnectionService {
   private wifiRecoveryTask: Promise<boolean> | null = null;
   private wifiRecoveryToken = 0;
   private lastSdRemountAttemptAt = 0;
+  private lastSdBroken = false;
 
   constructor() {
     // Simulator is opt-in only — user must explicitly click "Use Simulator"
@@ -883,7 +884,17 @@ export class DeviceConnectionService {
       const albumMeta = normalizeDeviceAlbumMetaPayload(albumMetaPayload);
       const expectedTrackCount = Math.max(0, Number(status?.storage?.trackCount || 0));
       const hasCompleteTrackList = tracks.length > 0 && (expectedTrackCount <= 1 || tracks.length >= expectedTrackCount);
-      const shouldReplaceTracks = hasCompleteTrackList || expectedTrackCount === 0;
+      const sdUnavailable =
+        status.sdState === 'error'
+        || status.degradedReason === 'sd_unavailable';
+      const existingTrackCount = firstAlbum.tracks?.length ?? 0;
+      // NEVER wipe a studio album to [] when SD is down or the device returns
+      // an empty list (trackCount=0 during sd_unavailable used to erase hours of work).
+      const shouldReplaceTracks =
+        !sdUnavailable
+        && hasCompleteTrackList
+        && tracks.length > 0
+        && (existingTrackCount === 0 || tracks.length >= existingTrackCount || expectedTrackCount > 0);
 
       // Never let placeholder / mock device identity overwrite creator-authored album fields.
       // (Cloud UI tests historically answered as DPA-TEST + "Test Album".)
@@ -1234,8 +1245,8 @@ export class DeviceConnectionService {
 
   private wifiStatusPollDelayMs(): number {
     const status = this.wifi.lastStatus();
-    // Soft-AP + SD playback: stay nearly silent while a track is playing.
-    if (status?.player?.playing) return 90000;
+    // Soft-AP + SD playback: poll less often while playing, but stay responsive.
+    if (status?.player?.playing) return 20000;
     if (this.isUploadBusy(status)) return 1500;
     if (status?.mcu?.lowMemory) return 8000;
     return 4000;
@@ -1268,7 +1279,7 @@ export class DeviceConnectionService {
     try {
       const playing = this.wifi.isDevicePlaying();
       const status = await this.wifi.getStatus({
-        maxAgeMs: playing ? 60000 : 4000,
+        maxAgeMs: playing ? 15000 : 4000,
         timeoutMs: playing ? 2500 : 5000,
       });
       this.wifiPollFailures = 0;
@@ -1278,6 +1289,8 @@ export class DeviceConnectionService {
 
       // If the device reports SD error while idle, ask it to remount (portal + firmware heal).
       const sdBroken = (status.sdState === 'error' || status.degradedReason === 'sd_unavailable');
+      const sdJustHealed = this.lastSdBroken && !sdBroken;
+      this.lastSdBroken = sdBroken;
       if (!playing && sdBroken && (Date.now() - this.lastSdRemountAttemptAt) > 10000) {
         this.lastSdRemountAttemptAt = Date.now();
         const remounted = await this.wifi.remountSd();
@@ -1289,8 +1302,20 @@ export class DeviceConnectionService {
       }
 
       const uploadBusy = this.isUploadBusy(status);
+      const libraryEmpty = !this.deviceLibrary()?.tracks?.length;
+      const deviceHasTracks = Number(status.storage?.trackCount || 0) > 0;
       // Never refresh library/capsules/art while audio is playing — those SD reads pop.
-      if (!playing && ((this.lastUploadBusy && !uploadBusy) || !this.deviceLibrary())) {
+      // Always re-hydrate after SD recovers (power-cycle / remount) so studio tracks return.
+      if (
+        !playing
+        && !sdBroken
+        && (
+          sdJustHealed
+          || (this.lastUploadBusy && !uploadBusy)
+          || !this.deviceLibrary()
+          || (deviceHasTracks && libraryEmpty)
+        )
+      ) {
         await this.runPostUploadRecovery(status);
       }
       this.lastUploadBusy = uploadBusy;
