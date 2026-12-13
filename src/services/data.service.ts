@@ -11,6 +11,7 @@ import {
   MarketplaceListing,
   FanCapsule,
 } from '../types';
+import { isDurableArtworkUrl } from './device-content.utils';
 
 @Injectable({
   providedIn: 'root'
@@ -449,7 +450,11 @@ export class DataService {
         }
         if (data.artistName) updated.artistName = data.artistName;
         if (data.title) updated.title = data.title;
-        if (data.artworkUrl) updated.artworkUrl = data.artworkUrl;
+        // Never replace a saved cover with a device fetch. A short data URL
+        // is a failed read (flat color), and a good studio upload must stay.
+        if (data.artworkUrl && isDurableArtworkUrl(data.artworkUrl) && !isDurableArtworkUrl(a.artworkUrl)) {
+          updated.artworkUrl = data.artworkUrl;
+        }
         if (data.description !== undefined) updated.description = data.description;
         if (data.lyrics !== undefined) updated.lyrics = data.lyrics;
         if (data.booklet !== undefined) updated.booklet = data.booklet;

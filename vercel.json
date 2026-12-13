@@ -14,7 +14,7 @@
     }
   ],
   "crons": [
-    { "path": "/api/cron/fleet-health", "schedule": "*/5 * * * *" },
+    { "path": "/api/cron/fleet-health", "schedule": "0 4 * * *" },
     { "path": "/api/cron/analytics-rollup", "schedule": "0 3 * * *" }
   ]
 }

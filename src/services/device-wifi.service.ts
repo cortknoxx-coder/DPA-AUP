@@ -1,5 +1,5 @@
 
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import {
   FirmwareStatus,
   Theme,
@@ -24,25 +24,42 @@ import {
   normalizeDeviceCapsuleRecord,
 } from './device-content.utils';
 import {
+  DPA_LOCAL_HELPER_ORIGIN,
   readDeviceTunnelOverride,
   readDeviceUploadTunnelOverride,
 } from '../dpa-device-http';
 import { dpaInternalApiBaseUrl } from '../dpa-internal-api-base';
+import { CryptoService } from './crypto.service';
 
 const DEFAULT_DEVICE_IP = '192.168.4.1';
 const DEVICE_IP_KEY = 'dpa_device_ip';
 
-// When running on localhost (ng serve), route through Angular dev-server proxy
-// to bypass Chrome Private Network Access / CORS blocks to the device LAN IP.
+// When running on localhost, prefer same-origin `/dpa-api` (ng serve proxy).
+// If that proxy is missing (e.g. IDE preview on :63351), fall through to the
+// local USB/desktop helper's `/device-api` — same path USB-C Bridge already uses.
 const IS_DEV_PROXY = typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 const DEV_API_BASE = '/dpa-api';       // proxied → http://192.168.4.1/api
 const DEV_UPLOAD_BASE = '/dpa-upload'; // proxied → http://192.168.4.1:81
+const HELPER_API_BASE = `${DPA_LOCAL_HELPER_ORIGIN}/device-api`;
+const HELPER_UPLOAD_BASE = `${DPA_LOCAL_HELPER_ORIGIN}/device-upload`;
 const STATUS_CACHE_WINDOW_MS = 2500;
 const STATUS_RATE_LIMIT_BACKOFF_MS = 5000;
 const STATUS_STALE_FALLBACK_MS = 12000;
 const STATUS_UPLOAD_FALLBACK_MS = 15000;
 const MAIN_CONTROL_PLANE_BACKOFF_MS = 15000;
+
+function imageMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 32) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+  if (
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) return 'image/webp';
+  return null;
+}
 
 export interface WifiNetwork {
   ssid: string;
@@ -80,6 +97,7 @@ const KNOWN_LED_PATTERNS: ReadonlySet<LedPattern> = new Set<LedPattern>([
 
 @Injectable({ providedIn: 'root' })
 export class DeviceWifiService {
+  private cryptoService = inject(CryptoService);
   private baseUrl = IS_DEV_PROXY ? DEV_API_BASE : `http://${DEFAULT_DEVICE_IP}`;
   private isAdminUnlocked = false;
   private uploadQueue: Promise<unknown> = Promise.resolve();
@@ -91,6 +109,16 @@ export class DeviceWifiService {
   private mainControlPlaneUnavailableUntil = 0;
   private hostedHelperAvailability: { ok: boolean; checkedAt: number } | null = null;
   private coverPathCache: { key: string; path: string | null; checkedAt: number } | null = null;
+  /** Last cover path that verified OK — never wipe this on a failed probe during play. */
+  private lastKnownGoodCoverPath: string | null = null;
+  /** In-memory cover data URL so Fan UI never re-hits /api/art mid-play (SD pops). */
+  private lastCoverDataUrl: string | null = null;
+  /** In-memory cover for <img>. One idle fetch, then no more SD art reads. */
+  coverDataUrl = signal('');
+  private coverFetch: Promise<string | null> | null = null;
+  /** Locked after a successful probe so WiFi keeps using the plane that worked. */
+  private activeControlBase: string | null = null;
+  private activeUploadBase: string | null = null;
 
   isConnected = signal(false);
   lastStatus = signal<FirmwareStatus | null>(null);
@@ -117,11 +145,59 @@ export class DeviceWifiService {
   }
 
   private computeDeviceHttpRoot(ipOverride?: string): string {
-    if (IS_DEV_PROXY) return DEV_API_BASE;
+    if (this.activeControlBase) return this.activeControlBase;
     const tunnel = readDeviceTunnelOverride();
     if (tunnel) return tunnel.replace(/\/$/, '');
+    if (IS_DEV_PROXY) return DEV_API_BASE;
     const ip = ipOverride ?? this.deviceIp();
     return `http://${ip}`;
+  }
+
+  /** Control + upload roots to try, in priority order. */
+  private candidateControlPlanes(ip: string): Array<{ control: string; upload: string; label: string }> {
+    const planes: Array<{ control: string; upload: string; label: string }> = [];
+    const tunnel = readDeviceTunnelOverride();
+    const uploadTunnel = readDeviceUploadTunnelOverride();
+
+    if (tunnel) {
+      planes.push({
+        control: tunnel.replace(/\/$/, ''),
+        upload: (uploadTunnel || tunnel).replace(/\/$/, ''),
+        label: 'tunnel',
+      });
+    }
+
+    // Direct IP matches the on-device dashboard (no pops). The ng-serve proxy
+    // forces Connection: close on every request and was the portal-only pop path.
+    planes.push({
+      control: `http://${ip}`,
+      upload: `http://${ip}:81`,
+      label: 'direct',
+    });
+
+    if (IS_DEV_PROXY) {
+      planes.push({ control: DEV_API_BASE, upload: DEV_UPLOAD_BASE, label: 'dev-proxy' });
+      planes.push({ control: HELPER_API_BASE, upload: HELPER_UPLOAD_BASE, label: 'local-helper' });
+    }
+
+    // De-dupe by control root
+    const seen = new Set<string>();
+    return planes.filter((plane) => {
+      if (seen.has(plane.control)) return false;
+      seen.add(plane.control);
+      return true;
+    });
+  }
+
+  private lockControlPlane(control: string, upload: string) {
+    this.activeControlBase = control;
+    this.activeUploadBase = upload;
+    this.baseUrl = control;
+  }
+
+  private clearControlPlaneLock() {
+    this.activeControlBase = null;
+    this.activeUploadBase = null;
   }
 
   async hostedHelperReady(timeoutMs = 1200): Promise<boolean> {
@@ -138,20 +214,44 @@ export class DeviceWifiService {
     return out;
   }
 
+  /**
+   * Keep HTTP playback/volume/cmd controls alive while the portal is on USB-C
+   * Bridge. The bridge RPC alone cannot drive firmware `/api/*` commands.
+   */
+  async attachLocalHelperControlPlane(): Promise<boolean> {
+    this.lockControlPlane(HELPER_API_BASE, HELPER_UPLOAD_BASE);
+    const status = await this.fetchStatusJson(3500, { forceRefresh: true, maxAgeMs: 0 });
+    if (!status) {
+      this.clearControlPlaneLock();
+      this.isConnected.set(false);
+      this.lastStatus.set(null);
+      return false;
+    }
+    this.syncStatusSignals(status);
+    console.log(`[WiFi] Attached controls via local-helper (${HELPER_API_BASE}) for USB bridge`);
+    return true;
+  }
+
   async probe(ip?: string): Promise<boolean> {
     if (ip) {
       this.deviceIp.set(ip);
       localStorage.setItem(DEVICE_IP_KEY, ip);
     }
     const resolvedIp = ip ?? this.deviceIp();
-    this.baseUrl = this.computeDeviceHttpRoot(resolvedIp);
+    this.clearControlPlaneLock();
 
-    const status = await this.fetchStatusJson(3500, { forceRefresh: true, maxAgeMs: 0 });
-    if (status) {
-      this.syncStatusSignals(status);
-      return true;
+    for (const plane of this.candidateControlPlanes(resolvedIp)) {
+      this.lockControlPlane(plane.control, plane.upload);
+      const status = await this.fetchStatusJson(3500, { forceRefresh: true, maxAgeMs: 0 });
+      if (status) {
+        this.syncStatusSignals(status);
+        console.log(`[WiFi] Connected via ${plane.label} (${plane.control})`);
+        return true;
+      }
     }
 
+    this.clearControlPlaneLock();
+    this.baseUrl = this.computeDeviceHttpRoot(resolvedIp);
     this.isConnected.set(false);
     if (!ip) {
       const recovered = await this.reprobeAfterTransientFailure();
@@ -179,10 +279,57 @@ export class DeviceWifiService {
     return this.probe(DEFAULT_DEVICE_IP);
   }
 
+  /** Optimistic play window so UI/firmware guards engage before the next status poll. */
+  private playbackQuietUntil = 0;
+
+  /**
+   * True only during the quiet window. The optimistic `player.playing` bit
+   * used to stay true forever (polls are skipped while it is set), so the
+   * fan portal never loaded songs after the first play.
+   * A status object that is not the cached one can still count — that is a
+   * fetch that has not armed the window yet.
+   */
+  isDevicePlaying(status: FirmwareStatus | null = this.lastStatus()): boolean {
+    if (Date.now() < this.playbackQuietUntil) return true;
+    if (status && status !== this.lastStatus() && status.player?.playing === true) return true;
+    return false;
+  }
+
+  /** Mark playback active immediately so /api/art and library probes stay off the SD bus. */
+  markPlaybackQuiet(ms = 120000) {
+    this.playbackQuietUntil = Date.now() + ms;
+    this.stopCloudAnalyticsRelay();
+    const prev = this.lastStatus();
+    if (!prev?.player) return;
+    if (prev.player.playing === true) return;
+    this.lastStatus.set({
+      ...prev,
+      player: { ...prev.player, playing: true },
+    });
+  }
+
+  /** Clear optimistic play quiet (pause/stop). */
+  clearPlaybackQuiet() {
+    this.playbackQuietUntil = 0;
+    const prev = this.lastStatus();
+    if (prev?.player?.playing === true) {
+      this.lastStatus.set({
+        ...prev,
+        player: { ...prev.player, playing: false },
+      });
+    }
+    // Resume cloud relay only after playback stops.
+    this.startCloudAnalyticsRelay();
+  }
+
   async getStatus(options?: { timeoutMs?: number; maxAgeMs?: number; forceRefresh?: boolean }): Promise<FirmwareStatus> {
+    const playing = this.isDevicePlaying();
     const status = await this.fetchStatusJson(options?.timeoutMs ?? 5000, {
-      maxAgeMs: options?.maxAgeMs ?? STATUS_CACHE_WINDOW_MS,
+      // While playing, reuse status a bit longer so soft-AP is not hammered — but never
+      // block an explicit forceRefresh (connect / manual sync / SD recovery still need a live read).
+      maxAgeMs: options?.maxAgeMs ?? (playing ? 12000 : STATUS_CACHE_WINDOW_MS),
       forceRefresh: options?.forceRefresh,
+      preferUploadPlane: playing ? false : undefined,
     });
     if (!status) {
       this.isConnected.set(false);
@@ -215,11 +362,16 @@ export class DeviceWifiService {
    */
   async verifyCoverArt(path: string = '/art/cover.jpg'): Promise<boolean> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    // Never poke art/SD existence checks while audio is playing — that pops.
+    if (this.isDevicePlaying()) {
+      if (this.lastKnownGoodCoverPath === normalizedPath) return true;
+      return (this.lastStatus()?.coverBytes ?? 0) > 0 || normalizedPath === '/art/cover.jpg';
+    }
     if (
       (this.mainControlPlaneDown() || this.isBrowserHostileReadUrl(`${this.baseUrl}/api/art-exists`)) &&
       (normalizedPath === '/art/cover.jpg' || normalizedPath === '/art/cover.png')
     ) {
-      return (this.lastStatus()?.coverBytes ?? 0) > 0;
+      return (this.lastStatus()?.coverBytes ?? 0) > 0 || !!this.lastKnownGoodCoverPath;
     }
     try {
       const existsUrl = `${this.baseUrl}/api/art-exists?path=${encodeURIComponent(normalizedPath)}`;
@@ -244,57 +396,180 @@ export class DeviceWifiService {
       });
       return response.ok || response.status === 206;
     } catch {
-      this.noteMainControlPlaneUnavailable();
+      // Art probe failures must not mark the whole control plane down —
+      // that forced :81 fallbacks and wiped cover URLs mid-playback.
       return false;
     }
   }
 
+  /**
+   * Where <img> should read artwork. Play/status stay on the direct device IP
+   * (that path is pop-free). Artwork from localhost must stay same-origin
+   * (/dpa-api) or the browser shows a broken image instead of the cover.
+   */
+  private artworkDisplayRoot(): string {
+    if (IS_DEV_PROXY) return DEV_API_BASE;
+    return this.baseUrl;
+  }
+
   /** Public URL for device-hosted artwork (cache-busted). */
   coverArtUrl(path: string = '/art/cover.jpg'): string {
-    return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${this.assetCacheKey(path)}`;
+    // While playing, never mint a live /api/art URL — that opens SD and pops.
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl || '';
+    }
+    return `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(path)}&rev=${encodeURIComponent(this.assetCacheKey(path))}`;
+  }
+
+  /** Stable cover URL for UI — prefers cached data URL while playing (no SD). */
+  preferredCoverArtUrl(): string {
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl || '';
+    }
+    const path = this.lastKnownGoodCoverPath
+      || this.coverPathCache?.path
+      || '/art/cover.jpg';
+    return this.coverArtUrl(path);
+  }
+
+  /** Warm an in-memory cover so playback never needs another /api/art fetch. */
+  async cacheCoverDataUrl(path?: string): Promise<string | null> {
+    if (this.isDevicePlaying()) return this.lastCoverDataUrl;
+    if (this.lastCoverDataUrl) return this.lastCoverDataUrl;
+    if (this.coverFetch) return this.coverFetch;
+    this.coverFetch = this.loadCoverDataUrl(path).finally(() => {
+      this.coverFetch = null;
+    });
+    return this.coverFetch;
+  }
+
+  /**
+   * One idle read of the cover file. Status already works on the direct device
+   * IP, so try that first. A same-origin proxy is only the second try.
+   * Do not call this while audio is playing.
+   */
+  private async loadCoverDataUrl(path?: string): Promise<string | null> {
+    const paths = path ? [path] : ['/art/cover.jpg', '/art/cover.png'];
+    const roots = this.coverFetchRoots();
+    for (const coverPath of paths) {
+      for (const root of roots) {
+        if (this.isDevicePlaying()) return this.lastCoverDataUrl;
+        const dataUrl = await this.fetchCoverBytes(root, coverPath);
+        if (!dataUrl) continue;
+        this.lastCoverDataUrl = dataUrl;
+        this.lastKnownGoodCoverPath = coverPath;
+        this.coverDataUrl.set(dataUrl);
+        return dataUrl;
+      }
+    }
+    return this.lastCoverDataUrl;
+  }
+
+  private coverFetchRoots(): string[] {
+    const roots: string[] = [];
+    const direct = (this.baseUrl || '').replace(/\/$/, '');
+    const display = this.artworkDisplayRoot().replace(/\/$/, '');
+    if (direct) roots.push(direct);
+    if (display && display !== direct) roots.push(display);
+    return roots;
+  }
+
+  private async fetchCoverBytes(root: string, coverPath: string): Promise<string | null> {
+    const liveUrl = `${root}/api/art?path=${encodeURIComponent(coverPath)}&rev=${encodeURIComponent(this.assetCacheKey(coverPath))}`;
+    try {
+      const response = await fetch(liveUrl, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) return null;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const mime = imageMime(bytes);
+      if (!mime) return null;
+      const blob = new Blob([bytes], { type: mime });
+      return await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return null;
+    }
   }
 
   coverArtCandidateUrls(paths: string[] = ['/art/cover.jpg', '/art/cover.png']): string[] {
+    // Never hand the UI live /api/art URLs while playing — img error fallbacks
+    // were re-hitting SD and causing pops/clicks.
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl ? [this.lastCoverDataUrl] : [];
+    }
     return paths.map((path) => this.coverArtUrl(path));
   }
 
   async resolveAvailableCoverArtPath(paths: string[] = ['/art/cover.jpg', '/art/cover.png']): Promise<string | null> {
     const cacheKey = this.coverPathCacheKey();
     const status = this.lastStatus();
-    const ttlMs = status?.player?.playing ? 60000 : 10000;
+
+    // While playing: never re-probe SD for art. Keep what we already know.
+    if (this.isDevicePlaying(status)) {
+      return this.lastKnownGoodCoverPath || this.coverPathCache?.path || '/art/cover.jpg';
+    }
+
+    const ttlMs = 10000;
     if (this.coverPathCache && this.coverPathCache.key === cacheKey && (Date.now() - this.coverPathCache.checkedAt) < ttlMs) {
-      return this.coverPathCache.path;
+      return this.coverPathCache.path ?? this.lastKnownGoodCoverPath;
     }
 
-    if ((status?.coverBytes ?? 0) <= 0 && paths.every((path) => path === '/art/cover.jpg' || path === '/art/cover.png')) {
-      this.coverPathCache = { key: cacheKey, path: null, checkedAt: Date.now() };
-      return null;
-    }
-
+    // coverBytes==0 is not proof of no art (status can omit it). Still probe once when idle.
     for (const path of paths) {
       if (await this.verifyCoverArt(path)) {
+        this.lastKnownGoodCoverPath = path;
         this.coverPathCache = { key: cacheKey, path, checkedAt: Date.now() };
         return path;
       }
     }
-    this.coverPathCache = { key: cacheKey, path: null, checkedAt: Date.now() };
-    return null;
+    // Keep prior good path if a probe failed; only clear when we never had one.
+    const fallback = this.lastKnownGoodCoverPath;
+    this.coverPathCache = { key: cacheKey, path: fallback, checkedAt: Date.now() };
+    return fallback;
   }
 
   /** Per-track artwork URL from device SD: /art/{stem}.jpg */
   trackArtUrl(trackFilename: string): string {
+    // Never point <img> at live /api/art while audio is playing — SD pops.
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl || '';
+    }
     const base = trackFilename.split('/').pop() || trackFilename;
     const stem = base.replace(/\.(wav|dpa|WAV|DPA)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'track';
     const path = `/art/${stem}.jpg`;
-    return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${this.assetCacheKey(path)}`;
+    return `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(path)}&rev=${this.assetCacheKey(path)}`;
   }
 
   trackArtCandidateUrls(trackFilename: string): string[] {
+    if (this.isDevicePlaying()) {
+      return this.lastCoverDataUrl ? [this.lastCoverDataUrl] : [];
+    }
     const base = trackFilename.split('/').pop() || trackFilename;
     const stem = base.replace(/\.(wav|dpa|WAV|DPA)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'track';
     return ['jpg', 'png', 'webp'].map((ext) =>
-      `${this.baseUrl}/api/art?path=${encodeURIComponent(`/art/${stem}.${ext}`)}&rev=${this.assetCacheKey(`/art/${stem}.${ext}`)}`
+      `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(`/art/${stem}.${ext}`)}&rev=${this.assetCacheKey(`/art/${stem}.${ext}`)}`
     );
+  }
+
+  /** True when a URL would hit the device art endpoint (SD). */
+  isLiveDeviceArtUrl(url: string | null | undefined): boolean {
+    if (!url) return false;
+    if (url.startsWith('data:')) return false;
+    return /\/api\/art(\?|$)/.test(url) || /\/device-api\/api\/art(\?|$)/.test(url) || /\/dpa-api\/api\/art(\?|$)/.test(url);
+  }
+
+  /** Safe cover for UI while playing — never a live device art URL. */
+  playbackSafeCoverUrl(preferred?: string | null): string {
+    if (preferred && !this.isLiveDeviceArtUrl(preferred)) return preferred;
+    if (this.lastCoverDataUrl) return this.lastCoverDataUrl;
+    if (!this.isDevicePlaying() && preferred) return preferred;
+    return '';
   }
 
   async getFanData(): Promise<any> {
@@ -308,7 +583,7 @@ export class DeviceWifiService {
   }
 
   async getBookletData(): Promise<DeviceBookletPayload | null> {
-    if (!this.canBrowserReadDevicePath('/api/booklet')) return null;
+    if (this.isDevicePlaying() || !this.canBrowserReadDevicePath('/api/booklet')) return null;
     return this.fetchJsonFile('/api/booklet', normalizeDeviceBookletPayload);
   }
 
@@ -317,7 +592,7 @@ export class DeviceWifiService {
   }
 
   async getAlbumMeta(): Promise<DeviceAlbumMetaPayload | null> {
-    if (!this.canBrowserReadDevicePath('/api/album/meta')) return null;
+    if (this.isDevicePlaying() || !this.canBrowserReadDevicePath('/api/album/meta')) return null;
     return this.fetchJsonFile('/api/album/meta', normalizeDeviceAlbumMetaPayload);
   }
 
@@ -328,12 +603,21 @@ export class DeviceWifiService {
   async sendCommand(opCode: number): Promise<boolean> {
     // Firmware parses "op" as hexadecimal string (base 16).
     const opHex = opCode.toString(16).padStart(2, '0');
+    // 01=play, 03=next, 04=prev → SD must go quiet; 02=pause clears quiet.
+    // Never open SD here (no cover cache) — that races I2S and creates pops.
+    if (opCode === 0x01 || opCode === 0x03 || opCode === 0x04) {
+      this.markPlaybackQuiet();
+    }
     for (const root of this.commandRootsInPriorityOrder()) {
       try {
         const response = await fetch(`${root}/api/cmd?op=${opHex}`);
         const result = await response.json();
         if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-        if (result.ok === true) return true;
+        if (result.ok === true) {
+          if (opCode === 0x02) this.clearPlaybackQuiet();
+          else if (opCode === 0x01 || opCode === 0x03 || opCode === 0x04) this.markPlaybackQuiet();
+          return true;
+        }
       } catch {
         if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
       }
@@ -342,30 +626,43 @@ export class DeviceWifiService {
   }
 
   async selectTrack(index: number): Promise<boolean> {
+    // Lock quiet immediately — do NOT touch SD/cover here (play-edge pops).
+    this.markPlaybackQuiet();
     for (const root of this.commandRootsInPriorityOrder()) {
       try {
         const response = await fetch(`${root}/api/track?i=${index}`);
         const result = await response.json();
         if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-        if (result.ok === true) return true;
+        if (result.ok === true) {
+          this.markPlaybackQuiet();
+          return true;
+        }
       } catch {
         if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
       }
     }
+    this.clearPlaybackQuiet();
     return false;
   }
 
   async playFile(path: string): Promise<boolean> {
+    // Bible #2 pain: SPI bus contention — isolate networking/SD from I2S.
+    // Cover must already be cached while idle. Never SD.open on the play edge.
+    this.markPlaybackQuiet();
     for (const root of this.commandRootsInPriorityOrder()) {
       try {
         const response = await fetch(`${root}/api/audio/play?file=${encodeURIComponent(path)}`);
         const result = await response.json();
         if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-        if (result.ok === true) return true;
+        if (result.ok === true) {
+          this.markPlaybackQuiet();
+          return true;
+        }
       } catch {
         if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
       }
     }
+    this.clearPlaybackQuiet();
     return false;
   }
 
@@ -375,7 +672,25 @@ export class DeviceWifiService {
         const response = await fetch(`${root}/api/audio/stop`);
         const result = await response.json();
         if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-        if (result.ok === true) return true;
+        if (result.ok === true) {
+          this.clearPlaybackQuiet();
+          return true;
+        }
+      } catch {
+        if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
+      }
+    }
+    return false;
+  }
+
+  async seekTo(ms: number): Promise<boolean> {
+    const clamped = Math.max(0, Math.floor(ms));
+    for (const root of this.commandRootsInPriorityOrder()) {
+      try {
+        const response = await fetch(`${root}/api/audio/seek?ms=${clamped}`);
+        const result = await response.json().catch(() => null);
+        if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
+        if (result?.ok === true || response.ok) return true;
       } catch {
         if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
       }
@@ -635,6 +950,7 @@ export class DeviceWifiService {
   // --- Storage & Tracks ---
 
   async getStorageInfo(): Promise<StorageStatus | null> {
+    if (this.isDevicePlaying()) return this.lastStatus()?.storage ?? null;
     try {
       const response = await fetch(`${this.baseUrl}/api/storage`, {
         cache: 'no-store',
@@ -644,8 +960,13 @@ export class DeviceWifiService {
     } catch { return null; }
   }
 
+  /** Last successful on-device track list. Shown while playback keeps SD quiet. */
+  private lastDeviceTracks: DeviceTrack[] = [];
+
   async getDeviceTracks(): Promise<DeviceTrack[]> {
-    const expectedTrackCount = Math.max(0, Number(this.lastStatus()?.storage?.trackCount || 0));
+    // /api/audio/tracks walks the SD directory — never during playback.
+    // Return the songs we already have so the fan portal does not go blank.
+    if (this.isDevicePlaying()) return this.lastDeviceTracks;
     const uploadRoot = this.uploadBaseUrl();
     const roots = Array.from(new Set(
       this.mainControlPlaneDown()
@@ -653,50 +974,43 @@ export class DeviceWifiService {
         : [this.baseUrl, uploadRoot]
     ));
     for (const root of roots) {
-      try {
-        const tracksUrl = `${root}/api/audio/tracks`;
-        const init: RequestInit = {
-          cache: 'no-store',
-        };
-        if (!this.isCrossOriginRequest(tracksUrl)) {
-          init.headers = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
-        }
-        const response = await fetch(tracksUrl, init);
-        if (response.ok) {
-          if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-          const data = await response.json();
-          const tracks = data.tracks ?? [];
-          if (tracks.length > 0 && (expectedTrackCount <= 1 || tracks.length >= expectedTrackCount)) {
-            return tracks.map((t: any, i: number) => this.mapTrackResponse(t, i));
-          }
-        }
-      } catch {
-        if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
-        // Try the next authoritative track source.
+      const fromTracks = await this.readTrackList(root, '/api/audio/tracks', 'tracks');
+      if (fromTracks.length > 0) {
+        this.lastDeviceTracks = fromTracks;
+        return fromTracks;
       }
-      try {
-        const wavsUrl = `${root}/api/audio/wavs`;
-        const init: RequestInit = {
-          cache: 'no-store',
-        };
-        if (!this.isCrossOriginRequest(wavsUrl)) {
-          init.headers = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
-        }
-        const response = await fetch(wavsUrl, init);
-        if (response.ok) {
-          if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-          const data = await response.json();
-          const wavs = data.wavs ?? [];
-          if (wavs.length > 0 && (expectedTrackCount <= 1 || wavs.length >= expectedTrackCount)) {
-            return wavs.map((w: any, i: number) => this.mapTrackResponse({ ...w, format: 'wav', codec: 'wav' }, i));
-          }
-        }
-      } catch {
-        if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
-        // Keep walking the candidate roots.
+      const fromWavs = await this.readTrackList(root, '/api/audio/wavs', 'wavs');
+      if (fromWavs.length > 0) {
+        this.lastDeviceTracks = fromWavs;
+        return fromWavs;
       }
     }
-    return [];
+    return this.lastDeviceTracks;
+  }
+
+  private async readTrackList(root: string, path: '/api/audio/tracks' | '/api/audio/wavs', key: 'tracks' | 'wavs'): Promise<DeviceTrack[]> {
+    try {
+      const url = `${root}${path}`;
+      const init: RequestInit = { cache: 'no-store' };
+      if (!this.isCrossOriginRequest(url)) {
+        init.headers = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
+      }
+      const response = await fetch(url, init);
+      if (!response.ok) return [];
+      if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
+      const data = await response.json();
+      const rows = Array.isArray(data?.[key]) ? data[key] : [];
+      // A shorter list than storage.trackCount is still the song list.
+      // Rejecting it (one file failed to open, or the count was ahead)
+      // made the fan portal show zero tracks.
+      return rows.map((row: any, i: number) => this.mapTrackResponse(
+        key === 'wavs' ? { ...row, format: row?.format || 'wav', codec: row?.codec || 'wav' } : row,
+        i,
+      ));
+    } catch {
+      if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
+      return [];
+    }
   }
 
   private mapTrackResponse(track: any, i: number): DeviceTrack {
@@ -729,7 +1043,7 @@ export class DeviceWifiService {
   }
 
   async getCapsules(): Promise<DeviceCapsuleRecord[]> {
-    if (!this.canBrowserReadDevicePath('/api/capsules')) return [];
+    if (this.isDevicePlaying() || !this.canBrowserReadDevicePath('/api/capsules')) return [];
     try {
       const url = `${this.baseUrl}/api/capsules`;
       const response = await fetch(url, this.jsonReadRequestInit(url, 4000));
@@ -751,7 +1065,7 @@ export class DeviceWifiService {
       rating: number;
     }[]
   > {
-    if (this.mainControlPlaneDown()) return [];
+    if (this.mainControlPlaneDown() || this.isDevicePlaying()) return [];
     try {
       const url = `${this.baseUrl}/api/analytics`;
       const response = await fetch(url, this.jsonReadRequestInit(url, 4000));
@@ -819,7 +1133,10 @@ export class DeviceWifiService {
   // --- .dpa File Upload ---
 
   async uploadDpaFile(file: File, onProgress?: (percent: number) => void): Promise<boolean> {
-    return this.uploadFileToPath(file, `/tracks/${file.name}`, onProgress);
+    const name = file.name.toLowerCase().endsWith('.dpa')
+      ? file.name
+      : `${file.name.replace(/\.[^/.]+$/, '') || 'track'}.dpa`;
+    return this.uploadFileToPath(file, `/tracks/${name}`, onProgress);
   }
 
   async uploadFileToPath(file: Blob | File, path: string, onProgress?: (percent: number) => void): Promise<boolean> {
@@ -829,19 +1146,32 @@ export class DeviceWifiService {
       if (!writable) {
         return false;
       }
-      const devicePath = this.sanitizeDevicePath(path);
+      let devicePath = this.sanitizeDevicePath(path);
+      let uploadBlob: Blob | File = file;
+
+      // Phase 5: every /tracks/ audio upload must land as DUID-bound AES-GCM DPA1.
+      if (devicePath.startsWith('/tracks/')) {
+        const prepared = await this.ensureEncryptedTrackUpload(file, devicePath);
+        if (!prepared) {
+          console.error('[Upload] Phase 5 encrypt failed — refusing plaintext track upload');
+          return false;
+        }
+        uploadBlob = prepared.blob;
+        devicePath = prepared.path;
+      }
+
       const fallbackName = (file instanceof File) ? file.name : devicePath.split('/').pop() || 'upload.bin';
       const deviceFilename = devicePath.split('/').pop() || fallbackName;
-      const maxAttempts = file.size > 8 * 1024 * 1024 ? 3 : 2;
+      const maxAttempts = uploadBlob.size > 8 * 1024 * 1024 ? 3 : 2;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const transferred = await this.runUploadAttempt(file, devicePath, onProgress);
+        const transferred = await this.runUploadAttempt(uploadBlob, devicePath, onProgress);
         if (transferred) {
           await this.waitForUploadStateToSettle();
           const verified = await this.verifyUploadPath(devicePath, deviceFilename);
           if (verified) {
             this.invalidateAfterMutation(devicePath, {
-              bytes: file.size,
+              bytes: uploadBlob.size,
               content: true,
               artwork: devicePath.startsWith('/art/'),
             });
@@ -866,39 +1196,114 @@ export class DeviceWifiService {
     });
   }
 
+  /**
+   * Phase 5 gate: ensure track payloads are DPA1 with DUID-bound AES-GCM.
+   * Already-encrypted DPA1 files pass through unchanged.
+   */
+  private async ensureEncryptedTrackUpload(
+    file: Blob | File,
+    devicePath: string
+  ): Promise<{ blob: Blob; path: string } | null> {
+    const duid = (this.lastStatus()?.duid || '').trim();
+    if (!duid || duid === 'DPA-SIM-1234') {
+      console.error('[Upload] Missing real DUID — cannot encrypt track');
+      return null;
+    }
+
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const isDpa1 =
+      bytes.length >= 6 &&
+      bytes[0] === 0x44 && bytes[1] === 0x50 && bytes[2] === 0x41 && bytes[3] === 0x31;
+    const encryptedFlag = isDpa1 && (bytes[5] & 0x08) !== 0;
+
+    if (isDpa1 && encryptedFlag) {
+      const path = devicePath.toLowerCase().endsWith('.dpa')
+        ? devicePath
+        : `${devicePath.replace(/\.[^/.]+$/, '')}.dpa`;
+      return { blob: file, path };
+    }
+
+    let wavBuf: ArrayBuffer;
+    let meta: { title: string; originalFilename: string } = {
+      title: (file instanceof File ? file.name : devicePath.split('/').pop() || 'track').replace(/\.[^/.]+$/, ''),
+      originalFilename: file instanceof File ? file.name : devicePath.split('/').pop() || 'track.wav',
+    };
+
+    if (isDpa1 && !encryptedFlag) {
+      try {
+        const header = this.cryptoService.parseDpaAudioHeader(buf);
+        wavBuf = this.cryptoService.extractDpaAudioPayload(buf);
+        meta = {
+          title: header.title || meta.title,
+          originalFilename: header.originalFilename || meta.originalFilename,
+        };
+      } catch (err) {
+        console.error('[Upload] Invalid plaintext DPA1:', err);
+        return null;
+      }
+    } else {
+      // Treat as WAV (or reject non-RIFF)
+      const ascii = String.fromCharCode(...bytes.slice(0, 4));
+      if (ascii !== 'RIFF') {
+        console.error('[Upload] Track upload must be WAV or DPA1');
+        return null;
+      }
+      wavBuf = buf;
+    }
+
+    try {
+      const encrypted = await this.cryptoService.packageWavAsDpaEncrypted(wavBuf, meta, duid);
+      const path = devicePath.toLowerCase().endsWith('.dpa')
+        ? devicePath
+        : `${devicePath.replace(/\.[^/.]+$/, '')}.dpa`;
+      return {
+        blob: new Blob([encrypted], { type: 'application/octet-stream' }),
+        path,
+      };
+    } catch (err) {
+      console.error('[Upload] packageWavAsDpaEncrypted failed:', err);
+      return null;
+    }
+  }
+
   // --- Volume & EQ ---
 
+  private async fetchCommandOk(pathWithQuery: string): Promise<boolean> {
+    for (const root of this.commandRootsInPriorityOrder()) {
+      try {
+        const response = await fetch(`${root}${pathWithQuery}`);
+        const result = await response.json();
+        if (result?.ok === true) return true;
+      } catch {
+        /* try next plane */
+      }
+    }
+    return false;
+  }
+
   async setVolume(volume: number): Promise<boolean> {
-    try {
-      const response = await fetch(`${this.baseUrl}/api/volume?level=${volume}`);
-      const result = await response.json();
-      return result.ok === true;
-    } catch { return false; }
+    return this.fetchCommandOk(`/api/volume?level=${volume}`);
   }
 
   async setEqPreset(preset: EqPreset): Promise<boolean> {
-    try {
-      const response = await fetch(`${this.baseUrl}/api/eq?preset=${preset}`);
-      const result = await response.json();
-      return result.ok === true;
-    } catch { return false; }
+    this.patchAudioPresentation({ eq: preset });
+    const ok = await this.fetchCommandOk(`/api/eq?preset=${encodeURIComponent(preset)}`);
+    // Do not force a status poll mid-play on failure — that pops; keep optimistic UI.
+    return ok;
   }
 
   async setStereoWidth(mode: AudioWidthMode): Promise<boolean> {
-    try {
-      const response = await fetch(`${this.baseUrl}/api/audio/stereo-width?mode=${mode}`);
-      const result = await response.json();
-      return result.ok === true;
-    } catch { return false; }
+    this.patchAudioPresentation({ width: mode });
+    return this.fetchCommandOk(`/api/audio/stereo-width?mode=${encodeURIComponent(mode)}`);
   }
 
   async setPlaybackMode(mode: PlaybackMode): Promise<boolean> {
     try {
       // Firmware currently supports only normal/repeat_one.
       if (mode !== 'normal' && mode !== 'repeat_one') return false;
-      const response = await fetch(`${this.baseUrl}/api/mode?mode=${mode}`);
-      const result = await response.json();
-      return result.ok === true;
+      this.patchAudioPresentation({ mode });
+      return this.fetchCommandOk(`/api/mode?mode=${encodeURIComponent(mode)}`);
     } catch { return false; }
   }
 
@@ -1049,6 +1454,8 @@ export class DeviceWifiService {
   async relayAnalyticsToCloud(): Promise<void> {
     const apiBase = dpaInternalApiBaseUrl();
     if (!apiBase) return;
+    // Analytics reads hit the device SD path — never during playback.
+    if (this.isDevicePlaying()) return;
     try {
       const tracks = await this.getAnalytics();
       if (!tracks.length) return;
@@ -1092,6 +1499,7 @@ export class DeviceWifiService {
 
   disconnect(): void {
     this.stopCloudAnalyticsRelay();
+    this.clearControlPlaneLock();
     this.isConnected.set(false);
     this.lastStatus.set(null);
     this.staConnected.set(false);
@@ -1101,6 +1509,9 @@ export class DeviceWifiService {
     this.statusRequest = null;
     this.preferredStatusPlane = 'main';
     this.uploadStatusFallbackUntil = 0;
+    this.lastCoverDataUrl = null;
+    this.coverDataUrl.set('');
+    this.coverFetch = null;
   }
 
   clearTransientCaches(options?: { content?: boolean; artwork?: boolean }) {
@@ -1113,6 +1524,8 @@ export class DeviceWifiService {
     if (options?.artwork) {
       this.artRevision.update((value) => value + 1);
       this.coverPathCache = null;
+      this.lastCoverDataUrl = null;
+      this.coverDataUrl.set('');
     }
   }
 
@@ -1162,6 +1575,24 @@ export class DeviceWifiService {
 
   private syncStatusSignals(status: FirmwareStatus) {
     const normalizedStatus = this.normalizeFirmwareStatus(status);
+    // Hold SD-quiet for the rest of this song, then allow one status check.
+    // A fixed latch that never expired hid the fan track list after play.
+    if (normalizedStatus.player?.playing === true) {
+      const duration = Number(normalizedStatus.player.durationMs || 0);
+      const pos = Number(normalizedStatus.player.posMs || 0);
+      const remain = duration > pos + 500 ? duration - pos + 6000 : 120000;
+      this.playbackQuietUntil = Math.max(this.playbackQuietUntil, Date.now() + remain);
+    } else if (Date.now() >= this.playbackQuietUntil) {
+      this.playbackQuietUntil = 0;
+    }
+    const prev = this.lastStatus();
+    // Avoid Fan Portal flash: do not publish a new status object when nothing
+    // user-visible changed (every poll was rebuilding the whole reactive tree).
+    if (prev && this.statusVisuallyEqual(prev, normalizedStatus)) {
+      this.lastStatusAt = Date.now();
+      this.isConnected.set(true);
+      return;
+    }
     this.lastStatus.set(normalizedStatus);
     this.isConnected.set(true);
     this.lastStatusAt = Date.now();
@@ -1174,6 +1605,46 @@ export class DeviceWifiService {
       this.staConnected.set(false);
       this.staIp.set('');
     }
+  }
+
+  private statusVisuallyEqual(a: FirmwareStatus, b: FirmwareStatus): boolean {
+    return a.player?.playing === b.player?.playing
+      && (a.player?.trackId || '') === (b.player?.trackId || '')
+      && (a.player?.trackTitle || '') === (b.player?.trackTitle || '')
+      && Math.floor((a.player?.posMs || 0) / 1000) === Math.floor((b.player?.posMs || 0) / 1000)
+      && (a.audio?.volume ?? -1) === (b.audio?.volume ?? -1)
+      && (a.audio?.eq || '') === (b.audio?.eq || '')
+      && (a.audio?.width || '') === (b.audio?.width || '')
+      && (a.audio?.mode || '') === (b.audio?.mode || '')
+      && (a.coverBytes ?? 0) === (b.coverBytes ?? 0)
+      && (a.duid || '') === (b.duid || '')
+      && (a.album || '') === (b.album || '')
+      && (a.artist || '') === (b.artist || '')
+      && (a.bootState || '') === (b.bootState || '')
+      && (a.uploadState || '') === (b.uploadState || '')
+      && (a.storage?.trackCount ?? -1) === (b.storage?.trackCount ?? -1);
+  }
+
+  /** Patch live audio fields so EQ / width / mode UI updates without a full poll race. */
+  patchAudioPresentation(patch: Partial<{ volume: number; eq: EqPreset; width: AudioWidthMode; mode: PlaybackMode }>) {
+    const prev = this.lastStatus();
+    if (!prev) return;
+    const base = prev.audio ?? {
+      volume: 75,
+      eq: 'flat' as EqPreset,
+      width: 'off' as AudioWidthMode,
+      mode: 'normal' as PlaybackMode,
+      a2dp: 'disconnected' as const,
+      a2dpDevice: '',
+    };
+    const nextAudio = {
+      ...base,
+      ...(patch.volume !== undefined ? { volume: this.clampPercent(patch.volume) } : {}),
+      ...(patch.eq !== undefined ? { eq: this.normalizeEqPreset(patch.eq) } : {}),
+      ...(patch.width !== undefined ? { width: this.normalizeAudioWidthMode(patch.width) } : {}),
+      ...(patch.mode !== undefined ? { mode: this.normalizePlaybackMode(patch.mode) } : {}),
+    };
+    this.lastStatus.set({ ...prev, audio: nextAudio });
   }
 
   private normalizeFirmwareStatus(status: FirmwareStatus): FirmwareStatus {
@@ -1281,7 +1752,9 @@ export class DeviceWifiService {
   }
 
   private uploadBaseUrl(): string {
-    if (IS_DEV_PROXY) return DEV_UPLOAD_BASE;
+    if (this.activeUploadBase) return this.activeUploadBase;
+    if (IS_DEV_PROXY && this.baseUrl === DEV_API_BASE) return DEV_UPLOAD_BASE;
+    if (this.baseUrl === HELPER_API_BASE) return HELPER_UPLOAD_BASE;
     const uploadTunnel = readDeviceUploadTunnelOverride();
     // Hosted HTTPS can use a direct HTTPS upload tunnel to bypass
     // Vercel request-body limits for large device transfers.
@@ -1296,6 +1769,7 @@ export class DeviceWifiService {
         /* fall through */
       }
     }
+    if (this.baseUrl.startsWith('/')) return DEV_UPLOAD_BASE;
     const host = this.baseUrl.replace(/^https?:\/\//, '').replace(/[:/].*$/, '');
     return `http://${host}:81`;
   }
@@ -1326,7 +1800,9 @@ export class DeviceWifiService {
       return this.statusRequest;
     }
 
-    const request = this.fetchStatusJsonUncached(timeoutMs, options?.preferUploadPlane).finally(() => {
+    const preferUpload =
+      this.isDevicePlaying(cached) ? false : (options?.preferUploadPlane ?? false);
+    const request = this.fetchStatusJsonUncached(timeoutMs, preferUpload).finally(() => {
       if (this.statusRequest === request) {
         this.statusRequest = null;
       }
@@ -1379,13 +1855,18 @@ export class DeviceWifiService {
   }
 
   private statusUrlsInPriorityOrder(preferUploadPlane = false): Array<{ plane: 'main' | 'upload'; url: string }> {
+    const main = { plane: 'main' as const, url: `${this.baseUrl}/api/status` };
+    // Port :81 / upload plane shares the SD SPI bus with audio — never touch it while playing.
+    if (this.isDevicePlaying()) {
+      return [main];
+    }
+
     const uploadPreferred =
       preferUploadPlane ||
       this.preferredStatusPlane === 'upload' ||
       Date.now() < this.uploadStatusFallbackUntil ||
       this.shouldPreferUploadStatus(this.lastStatus());
 
-    const main = { plane: 'main' as const, url: `${this.baseUrl}/api/status` };
     const upload = { plane: 'upload' as const, url: `${this.uploadBaseUrl()}/api/status` };
     return uploadPreferred ? [upload, main] : [main, upload];
   }
@@ -1697,6 +2178,11 @@ export class DeviceWifiService {
   }
 
   private commandRootsInPriorityOrder(): string[] {
+    // Playback must stay on the main :80 control plane only. Hitting :81 during
+    // play steals the SD bus and produces audible pops / underruns.
+    if (this.isDevicePlaying()) {
+      return [this.baseUrl];
+    }
     const uploadRoot = this.uploadBaseUrl();
     return Array.from(new Set(
       this.mainControlPlaneDown()

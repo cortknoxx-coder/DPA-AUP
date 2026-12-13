@@ -190,6 +190,20 @@
 
 ---
 
+## Checkpoint — Dec 12, 2026 (audio pops)
+
+Verified on DPA-EB95: the on-device page at `http://192.168.4.1` plays clean. The Angular portal popped because it locked onto the ng-serve proxy (`/dpa-api`) first. That extra hop is gone — the portal now probes **direct IP first**, same path as the dashboard.
+
+Rules from this session:
+- Do not open the SD card (cover art, track list, booklet, analytics) at the play/next edge. Shared SPI with I2S clicks.
+- Do not run a second `/api/status` poller while a track is playing. The on-device dashboard’s single poll is the model.
+- Do not auto-remount SD from the portal during boot. That made power-up feel stuck. Power-cycle the device if STORAGE is `error`.
+- Do not replace a studio album’s tracks with `[]` when the device reports `trackCount=0` or `sd_unavailable`.
+
+Branch: `cursor/cloud-agent-1797059289126-je283` · PR #4 · commit `cb1b6a4`.
+
+---
+
 ## What's Still Pending
 
 ### Near-term

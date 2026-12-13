@@ -42,7 +42,7 @@ import { isHostedHttps } from '../../dpa-device-http';
           </div>
           <div class="text-left flex-1">
             <h3 class="font-semibold text-white">{{ isHostedPortal ? 'Cloud Relay' : 'USB-C Bridge' }}</h3>
-            <p class="text-xs text-slate-400">{{ isHostedPortal ? 'Best when the DPA has an authenticated cloud session through Vercel.' : 'Best for creator uploads, transfer verification, and desktop workflows.' }}</p>
+            <p class="text-xs text-slate-400">{{ isHostedPortal ? 'Best when the DPA has an authenticated cloud session through Vercel.' : 'Starts with npm run dev — plug in USB if WiFi is awkward. Prefer WiFi when you are already on the DPA network.' }}</p>
           </div>
         </button>
 
@@ -81,10 +81,21 @@ import { isHostedHttps } from '../../dpa-device-http';
         </button>
       </div>
 
-      @if (deviceService.connectionError()) {
-        <div class="mt-4 max-w-sm w-full z-10 p-3 rounded-lg bg-rose-900/20 border border-rose-900/50 text-rose-400 text-xs flex items-center gap-2 animate-fade-in-up">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-          {{ deviceService.connectionError() }}
+      @if (deviceService.connectionStatusMessage()) {
+        <div class="mt-4 max-w-sm w-full z-10 p-3 rounded-lg text-xs flex items-center gap-2"
+             [class.bg-rose-900/20]="!!deviceService.connectionError()"
+             [class.border]="true"
+             [class.border-rose-900/50]="!!deviceService.connectionError()"
+             [class.text-rose-400]="!!deviceService.connectionError()"
+             [class.bg-sky-900/20]="!deviceService.connectionError()"
+             [class.border-sky-800/50]="!deviceService.connectionError()"
+             [class.text-sky-300]="!deviceService.connectionError()">
+          @if (deviceService.connectionProgress() && !deviceService.connectionError()) {
+            <span class="h-3.5 w-3.5 flex-shrink-0 rounded-full border-2 border-sky-400/30 border-t-sky-300 animate-spin"></span>
+          } @else {
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+          }
+          {{ deviceService.connectionStatusMessage() }}
         </div>
       }
 
@@ -137,8 +148,7 @@ export class CreatorConnectComponent {
   private async autoProbeDevice() {
     this.autoProbing.set(true);
     try {
-      const bridgeOk = await this.deviceService.connectToBridge({ silent: true });
-      if (bridgeOk) return;
+      // Prefer WiFi / detect (helper-backed) first — USB is fallback only.
       const ok = await this.deviceService.detectConnectedDevice({ silent: true, preferCurrent: false });
       if (ok) return;
     } catch {
@@ -159,7 +169,8 @@ export class CreatorConnectComponent {
   async connectWiFi() {
     this.connectingVia.set('wifi');
     try {
-      await this.deviceService.connectViaWifi();
+      // If browser WiFi/PNA fails, automatically try the local USB-C / desktop helper.
+      await this.deviceService.connectViaWifi(undefined, { fallbackToUsb: true });
     } finally {
       this.connectingVia.set(null);
     }

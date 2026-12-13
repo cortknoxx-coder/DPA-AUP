@@ -259,6 +259,23 @@ c2774e9 Fix player bar overlapping content
 
 ---
 
+## Update: Dec 12, 2026 — portal pops vs direct IP
+
+Verified: playback on the on-device dashboard (`http://192.168.4.1`) has no pops. The same album through the Angular portal popped until the portal stopped preferring the dev proxy.
+
+What actually fixed it:
+- Probe and lock `http://192.168.4.1` before `/dpa-api` or the USB helper.
+- Dropped `Connection: close` on the dev proxy.
+- No SD cover fetch on play/next/prev.
+- No second player status poll while audio is running.
+- No live `/api/art` image fallbacks mid-play.
+- Empty or SD-error track sync no longer wipes the studio track list.
+- Removed portal auto-`/api/sd/remount` during boot (it slowed power-up).
+
+Firmware `playback_guard` is in the tree for a later flash. The verified fix does not require a reflash.
+
+---
+
 ## Lessons Learned
 
 1. **ESPAsyncWebServer is not suitable for large file uploads** — use synchronous WebServer for any sustained I/O

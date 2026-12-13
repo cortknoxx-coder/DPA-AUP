@@ -49,6 +49,17 @@ export interface ConnectionDiagnosticEvent {
   failureCount?: number;
 }
 
+/** USB-helper / alternate-path messages that should not scare over a live WiFi session. */
+function isOptionalPathNoise(message: string): boolean {
+  const lower = message.toLowerCase();
+  return lower.includes('local bridge')
+    || lower.includes('usb helper')
+    || lower.includes('usb-c')
+    || lower.includes('npm run bridge')
+    || lower.includes('npm run dev')
+    || lower.includes('already on wifi');
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -65,14 +76,62 @@ export class DeviceConnectionService {
   connectionStatus = signal<ConnectionStatus>('disconnected');
   registrationStatus = signal<RegistrationStatus>('unregistered');
   connectionError = signal<string>('');
+  /** In-progress connect status (retries). Does not fire Connection Alert toasts. */
+  connectionProgress = signal<string>('');
   connectionBusy = signal<ConnectionAction | null>(null);
+  /** Prefer terminal error; fall back to quiet progress text for HUD/banners. */
+  connectionStatusMessage = computed(() => {
+    const err = this.connectionError();
+    const progress = this.connectionProgress();
+    // Hide USB-helper noise while a live WiFi/USB session is already working.
+    if (err && this.connectionStatus() !== 'disconnected' && isOptionalPathNoise(err)) {
+      return progress;
+    }
+    return err || progress;
+  });
 
   // --- Device-Sourced State ---
   deviceInfo = signal<DpaDeviceInfo | null>(null);
   deviceLibrary = signal<LibraryIndex | null>(null);
+  /**
+   * What the fan portal should list. Live device library first.
+   * If that fetch was skipped or came back empty, use tracks already
+   * synced onto the studio album (`device://` filenames).
+   */
+  fanLibrary = computed<LibraryIndex | null>(() => {
+    const live = this.deviceLibrary();
+    if (live?.tracks?.length) return live;
+    const album = this.dataService.albums()?.find((entry) =>
+      entry.tracks?.some((track) => String(track.trackId || '').startsWith('device://'))
+    );
+    if (!album) return live;
+    const tracks = album.tracks
+      .filter((track) => String(track.trackId || '').startsWith('device://'))
+      .map((track, index) => ({
+        id: track.trackId,
+        albumId: album.albumId,
+        title: track.title,
+        durationSec: track.durationSec,
+        trackNo: track.trackIndex + 1 || index + 1,
+        codec: 'audio/wav',
+        blobId: String(track.trackId).replace(/^device:\/\//, ''),
+      }));
+    if (!tracks.length) return live;
+    return {
+      albums: live?.albums?.length
+        ? live.albums
+        : [{
+            id: this.deviceInfo()?.serial || album.albumId,
+            title: album.title,
+            artworkUrl: album.artworkUrl,
+          }],
+      tracks,
+    };
+  });
   deviceCapsules = signal<DeviceCapsuleRecord[]>([]);
   deviceRuntime = computed<DeviceRuntimeStatus | null>(() => {
-    if (this.connectionStatus() !== 'wifi') return null;
+    // WiFi soft-AP and USB helper both publish firmware status through DeviceWifiService.
+    if (!this.deviceHttpAvailable()) return null;
     const status = this.wifi.lastStatus();
     if (!status) return null;
     return {
@@ -91,7 +150,7 @@ export class DeviceConnectionService {
   });
   deviceRuntimeMessage = computed(() => this.describeRuntime(this.deviceRuntime()));
   deviceStatus = computed<FirmwareStatus | null>(() =>
-    this.connectionStatus() === 'wifi' ? this.wifi.lastStatus() : null
+    this.deviceHttpAvailable() ? this.wifi.lastStatus() : null
   );
   connectedAlbum = computed<ConnectedAlbumPresentation | null>(() => {
     const library = this.deviceLibrary();
@@ -211,7 +270,8 @@ export class DeviceConnectionService {
   registeredDeviceId = computed(() => this.deviceInfo()?.serial ?? null);
   deviceAccessMode = computed<DeviceAccessMode>(() => this.resolveDeviceAccessMode());
   deviceHttpAvailable = computed(() =>
-    this.connectionStatus() === 'wifi' || (this.connectionStatus() === 'usb' && this.bridge.usesHttpBridge())
+    this.connectionStatus() === 'wifi'
+    || (this.connectionStatus() === 'usb' && this.bridge.usesLocalHelperHttp() && this.wifi.isConnected())
   );
   connectionTransportLabel = computed(() => {
     if (this.isSimulationMode()) return 'Simulator';
@@ -294,6 +354,7 @@ export class DeviceConnectionService {
   private lastLedSyncKey = '';
   private wifiRecoveryTask: Promise<boolean> | null = null;
   private wifiRecoveryToken = 0;
+  private lastSdBroken = false;
 
   constructor() {
     // Simulator is opt-in only — user must explicitly click "Use Simulator"
@@ -305,7 +366,9 @@ export class DeviceConnectionService {
 
     effect(() => {
       const revision = this.wifi.contentRevision();
-      if (revision === 0 || this.connectionStatus() !== 'wifi') return;
+      const conn = this.connectionStatus();
+      if (revision === 0 || (conn !== 'wifi' && conn !== 'usb')) return;
+      if (conn === 'usb' && !this.wifi.isConnected()) return;
       const status = this.wifi.lastStatus();
       if (status) {
         void this.scheduleWifiHydration(status);
@@ -392,12 +455,28 @@ export class DeviceConnectionService {
       this.cancelWifiRecovery();
       this.connectionError.set('');
       this.stopWifiStatusPolling();
-      if (this.wifi.isConnected()) this.wifi.disconnect();
       if (this.ble.isConnected()) this.ble.disconnect();
+
+      // USB bridge RPC lists the library, but play/pause/volume still need the
+      // firmware HTTP API. Keep DeviceWifiService locked to the local helper.
+      const controlsReady = await this.wifi.attachLocalHelperControlPlane();
+      if (!controlsReady && this.wifi.isConnected()) {
+        this.wifi.disconnect();
+      }
+
       this.connectionStatus.set('usb');
       this.isSimulated.set(false);
       await this.checkDevice();
-      return this.connectionStatus() === 'usb' && !!this.deviceInfo();
+      const ok = this.connectionStatus() === 'usb' && !!this.deviceInfo();
+      if (ok && controlsReady) {
+        const status = this.wifi.lastStatus();
+        if (status) {
+          this.updateDeviceInfoFromStatus(status);
+          void this.scheduleWifiHydration(status);
+        }
+        this.startWifiStatusPolling();
+      }
+      return ok;
     } catch {
       if (!silent) {
         this.connectionError.set('The USB-C bridge is reachable, but the attached DPA did not answer cleanly.');
@@ -445,7 +524,15 @@ export class DeviceConnectionService {
       return this.refreshBridgeConnection(options?.silent === true);
     }
     if (!options?.silent) {
-      this.connectionError.set('Failed to connect to the DPA local bridge. Start the helper on this computer, then retry the USB-C Bridge path.');
+      // Already on WiFi? USB is optional — don't paint a red failure over a working session.
+      if (this.connectionStatus() === 'wifi') {
+        this.connectionError.set('');
+        this.connectionProgress.set('Already on WiFi — USB is optional. Restart with npm run dev if you still want USB.');
+        return false;
+      }
+      this.connectionError.set(
+        'USB helper is not running. Stop the portal, run npm run dev once (it starts WiFi + USB together), then retry — or just use WiFi Direct.'
+      );
     }
     return false;
   }
@@ -482,50 +569,85 @@ export class DeviceConnectionService {
 
   async connectViaWifi(
     ip?: string,
-    options?: { silent?: boolean; retryUntilConnected?: boolean; maxAttempts?: number; retryDelayMs?: number; reason?: string }
+    options?: {
+      silent?: boolean;
+      retryUntilConnected?: boolean;
+      maxAttempts?: number;
+      retryDelayMs?: number;
+      reason?: string;
+      /** After WiFi fails, try the local USB-C / desktop helper (default: yes for manual connects). */
+      fallbackToUsb?: boolean;
+    }
   ): Promise<boolean> {
     this.connectionError.set('');
+    this.connectionProgress.set('');
     const retryUntilConnected = options?.retryUntilConnected ?? options?.silent !== true;
-    const maxAttempts = retryUntilConnected ? (options?.maxAttempts ?? (options?.silent ? 3 : 20)) : 1;
+    // Cap manual retries — 20× probe loops made the creator gate feel like a full UI restart every ~5s.
+    const maxAttempts = retryUntilConnected ? (options?.maxAttempts ?? (options?.silent ? 3 : 5)) : 1;
     const retryDelayMs = options?.retryDelayMs ?? 1500;
+    const fallbackToUsb = options?.fallbackToUsb ?? options?.silent !== true;
 
     this.recordConnectionEvent('connect_attempt', 'Starting WiFi connection attempt.', 'wifi');
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const success = await this.attemptWifiConnection(ip);
-      if (success) {
-        this.recordConnectionEvent(
-          attempt === 1 ? 'connect_success' : 'reconnect_success',
-          attempt === 1
-            ? 'WiFi connection established.'
-            : `WiFi connection recovered after ${attempt} attempts.`,
-          'wifi'
-        );
-        return true;
+    try {
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const success = await this.attemptWifiConnection(ip);
+        if (success) {
+          this.connectionProgress.set('');
+          this.recordConnectionEvent(
+            attempt === 1 ? 'connect_success' : 'reconnect_success',
+            attempt === 1
+              ? 'WiFi connection established.'
+              : `WiFi connection recovered after ${attempt} attempts.`,
+            'wifi'
+          );
+          return true;
+        }
+
+        if (attempt >= maxAttempts || !retryUntilConnected) {
+          break;
+        }
+
+        if (!options?.silent) {
+          // Progress only — keep connectionError empty so toasts/animations do not re-fire each attempt.
+          this.connectionProgress.set(
+            `Still trying to reach the DPA over WiFi. Attempt ${attempt + 1}/${maxAttempts}. Stay on the DPA network until the device answers.`
+          );
+        }
+        await this.sleep(retryDelayMs);
       }
 
-      if (attempt >= maxAttempts || !retryUntilConnected) {
-        break;
+      this.recordConnectionEvent(
+        'connect_failure',
+        `WiFi connection did not complete after ${maxAttempts} attempt${maxAttempts === 1 ? '' : 's'}.`,
+        'wifi'
+      );
+
+      if (fallbackToUsb) {
+        if (!options?.silent) {
+          this.connectionProgress.set('WiFi failed — trying USB-C / desktop helper…');
+        }
+        const usbOk = await this.connectToBridge({ silent: true });
+        if (usbOk) {
+          this.connectionError.set('');
+          this.recordConnectionEvent(
+            'reconnect_success',
+            'Fell back to USB-C / desktop helper after WiFi failure.',
+            'usb'
+          );
+          return true;
+        }
       }
 
       if (!options?.silent) {
-        const maxLabel = Number.isFinite(maxAttempts) ? ` ${attempt + 1}/${maxAttempts}` : '';
         this.connectionError.set(
-          `Still trying to reach the DPA over WiFi.${maxLabel ? ` Attempt${maxLabel}.` : ''} Stay on the DPA network until the device answers.`
+          'Could not reach the DPA over WiFi. Join the DPA WiFi network on this computer, then tap WiFi Direct again. (USB works automatically when you start with npm run dev.)'
         );
       }
-      await this.sleep(retryDelayMs);
+      return false;
+    } finally {
+      this.connectionProgress.set('');
     }
-
-    this.recordConnectionEvent(
-      'connect_failure',
-      `WiFi connection did not complete after ${maxAttempts} attempt${maxAttempts === 1 ? '' : 's'}.`,
-      'wifi'
-    );
-    if (!options?.silent) {
-      this.connectionError.set('Could not reach DPA over WiFi. Stay on the DPA network and retry, or wait while the portal keeps searching.');
-    }
-    return false;
   }
 
   // --- NFC Tap (reads DUID, then connects via WiFi or BLE) ---
@@ -540,15 +662,16 @@ export class DeviceConnectionService {
       return false;
     }
 
-    // NFC tag read succeeded — try WiFi first (device AP), then BLE fallback
-    const wifiOk = await this.connectViaWifi();
+    // NFC authenticated — WiFi first (with USB helper fallback), then BLE.
+    const wifiOk = await this.connectViaWifi(undefined, { fallbackToUsb: true, maxAttempts: 3 });
     if (wifiOk) return true;
 
-    // WiFi failed, try BLE
     const bleOk = await this.connectViaBle();
     if (bleOk) return true;
 
-    this.connectionError.set(`Found device ${duid} via NFC but could not connect. Join the DPA-Portal WiFi network and retry.`);
+    this.connectionError.set(
+      `Found device ${duid} via NFC but could not finish connecting. Join the DPA WiFi and tap WiFi Direct, or restart with npm run dev and try USB-C.`
+    );
     return false;
   }
 
@@ -620,6 +743,7 @@ export class DeviceConnectionService {
     this.stopWifiStatusPolling();
 
     this.connectionStatus.set('disconnected');
+    this.connectionProgress.set('');
     if (expected) {
       this.connectionError.set('');
     }
@@ -657,21 +781,40 @@ export class DeviceConnectionService {
   }
 
   private async refreshWifiLibrary() {
-    const tracks = await this.wifi.getDeviceTracks();
-    const expectedTrackCount = Math.max(0, Number(this.wifi.lastStatus()?.storage?.trackCount || 0));
-    if (expectedTrackCount > 1 && tracks.length > 0 && tracks.length < expectedTrackCount) {
+    const existing = this.deviceLibrary();
+    // Mid-play refreshes steal the SD bus (pops) and were wiping artwork / track lists.
+    if (this.wifi.isDevicePlaying()) {
       return;
     }
-    if (expectedTrackCount > 0 && tracks.length === 0) {
+
+    const tracks = await this.wifi.getDeviceTracks();
+    const expectedTrackCount = Math.max(0, Number(this.wifi.lastStatus()?.storage?.trackCount || 0));
+    // Keep a fuller existing library if status trackCount is ahead of a partial list.
+    if (
+      tracks.length > 0
+      && expectedTrackCount > tracks.length
+      && (existing?.tracks?.length ?? 0) >= expectedTrackCount
+    ) {
+      return;
+    }
+    // Never replace a good library with an empty fetch.
+    if (tracks.length === 0) {
       return;
     }
     const duid = this.deviceInfo()?.serial ?? 'DPA';
     // Use device-reported metadata when available, fall back to DataService
     const status = this.wifi.lastStatus();
     const creatorAlbum = this.dataService.albums()?.[0];
-    const albumTitle = status?.album || creatorAlbum?.title || 'DPA Album';
-    const coverPath = await this.wifi.resolveAvailableCoverArtPath();
-    const albumArt = coverPath ? this.wifi.coverArtUrl(coverPath) : '';
+    const rawAlbum = (status?.album || '').trim();
+    const placeholderAlbum =
+      /^dpa-test/i.test(status?.duid || '') || /^test album$/i.test(rawAlbum);
+    const albumTitle = (!placeholderAlbum && rawAlbum) || creatorAlbum?.title || 'DPA Album';
+    // One idle fetch. Never store a live /api/art URL — every <img> would
+    // open the SD card, and a failed one stays a blank box.
+    const cachedCover = this.wifi.isDevicePlaying() ? this.wifi.coverDataUrl() : await this.wifi.cacheCoverDataUrl();
+    const priorArt = existing?.albums?.[0]?.artworkUrl || '';
+    const albumArt = cachedCover
+      || (priorArt.startsWith('data:') ? priorArt : '');
     this.deviceLibrary.set({
       albums: [
         {
@@ -723,24 +866,10 @@ export class DeviceConnectionService {
   }
 
   private async fetchDeviceCoverDataUrl(): Promise<string | undefined> {
-    const coverPath = await this.wifi.resolveAvailableCoverArtPath();
-    if (!coverPath) return undefined;
-    try {
-      const response = await fetch(this.wifi.coverArtUrl(coverPath));
-      if (!response.ok) return undefined;
-      const blob = await response.blob();
-      return await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('Cover art did not decode into a data URL.'));
-        };
-        reader.onerror = () => reject(reader.error || new Error('Cover art read failed.'));
-        reader.readAsDataURL(blob);
-      });
-    } catch {
-      return undefined;
-    }
+    const cached = this.wifi.coverDataUrl();
+    if (cached) return cached;
+    if (this.wifi.isDevicePlaying()) return undefined;
+    return (await this.wifi.cacheCoverDataUrl()) || undefined;
   }
 
   /**
@@ -748,6 +877,11 @@ export class DeviceConnectionService {
    * (fan-home, fan-album-detail, capsules, etc.) display real data instead of mock.
    */
   private async syncDeviceIntoDataService(status: FirmwareStatus) {
+    // Tracks / booklet / album meta / cover all open the SD card. Doing that
+    // mid-play shares the SPI bus with I2S and causes audible pops.
+    if (this.wifi.isDevicePlaying(status) || this.wifi.isDevicePlaying()) {
+      return;
+    }
     try {
       const tracks = await this.wifi.getDeviceTracks();
       const canReadBooklet = this.wifi.canBrowserReadDevicePath('/api/booklet');
@@ -769,11 +903,31 @@ export class DeviceConnectionService {
       const albumMeta = normalizeDeviceAlbumMetaPayload(albumMetaPayload);
       const expectedTrackCount = Math.max(0, Number(status?.storage?.trackCount || 0));
       const hasCompleteTrackList = tracks.length > 0 && (expectedTrackCount <= 1 || tracks.length >= expectedTrackCount);
-      const shouldReplaceTracks = hasCompleteTrackList || expectedTrackCount === 0;
+      const sdUnavailable =
+        status.sdState === 'error'
+        || status.degradedReason === 'sd_unavailable';
+      const existingTrackCount = firstAlbum.tracks?.length ?? 0;
+      // NEVER wipe a studio album to [] when SD is down or the device returns
+      // an empty list (trackCount=0 during sd_unavailable used to erase hours of work).
+      const shouldReplaceTracks =
+        !sdUnavailable
+        && hasCompleteTrackList
+        && tracks.length > 0
+        && (existingTrackCount === 0 || tracks.length >= existingTrackCount || expectedTrackCount > 0);
+
+      // Never let placeholder / mock device identity overwrite creator-authored album fields.
+      // (Cloud UI tests historically answered as DPA-TEST + "Test Album".)
+      const deviceTitle = (status.album || '').trim();
+      const deviceArtist = (status.artist || '').trim();
+      const looksLikePlaceholder =
+        /^dpa-test/i.test(status.duid || '') ||
+        /^test album$/i.test(deviceTitle) ||
+        /^test artist$/i.test(deviceArtist) ||
+        /^test track$/i.test(status.player?.trackTitle || '');
 
       this.dataService.syncAlbumFromDevice(firstAlbum.albumId, {
-        artistName: status.artist || undefined,
-        title: status.album || undefined,
+        artistName: looksLikePlaceholder ? undefined : (deviceArtist || undefined),
+        title: looksLikePlaceholder ? undefined : (deviceTitle || undefined),
         artworkUrl: coverDataUrl,
         ...(shouldReplaceTracks ? {
           tracks: tracks.map(t => ({
@@ -811,13 +965,11 @@ export class DeviceConnectionService {
     }
     const syncKey = this.coverSyncKey(effectiveStatus);
     if (syncKey && syncKey === this.lastLedSyncKey) return;
-    const coverPath = await this.wifi.resolveAvailableCoverArtPath();
-    if (!coverPath) return;
+    const cached = this.wifi.coverDataUrl() || await this.wifi.cacheCoverDataUrl();
+    if (!cached) return;
 
-    const url = this.wifi.coverArtUrl(coverPath);
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
       img.onload = () => {
         const c = document.createElement('canvas');
         c.width = img.naturalWidth; c.height = img.naturalHeight;
@@ -827,7 +979,7 @@ export class DeviceConnectionService {
         resolve(c.toDataURL('image/jpeg', 0.8));
       };
       img.onerror = reject;
-      img.src = url;
+      img.src = cached;
     });
 
     // Extract dominant vibrant colors (same algo as album-metadata component)
@@ -845,7 +997,8 @@ export class DeviceConnectionService {
     const duid = status.duid || this.deviceInfo()?.serial || '';
     if (!duid) return;
     try {
-      const analytics = await this.wifi.getAnalytics();
+      // /api/analytics reads SD — skip it while a track is playing.
+      const analytics = this.wifi.isDevicePlaying(status) ? [] : await this.wifi.getAnalytics();
       const body: Record<string, any> = {
         duid,
         firmware: status.ver || '',
@@ -876,12 +1029,20 @@ export class DeviceConnectionService {
 
     this.wifiHydrationPromise = (async () => {
       await new Promise((resolve) => setTimeout(resolve, 180));
+      const playing = this.wifi.isDevicePlaying(status) || this.wifi.isDevicePlaying();
+      // While playing: keep soft-AP + SD almost idle. No tracks/booklet/art/analytics.
+      if (playing) {
+        void this.cloudCheckIn(status);
+        return;
+      }
       await this.refreshWifiLibrary();
       await this.refreshDeviceCapsules();
       await this.syncDeviceIntoDataService(status);
+      // Cache cover as a data URL BEFORE the next play so Fan UI never hits /api/art mid-song.
+      void this.wifi.cacheCoverDataUrl();
       await this.syncLedColorsFromCover(status);
-      void this.cloudCheckIn(status);
       this.wifi.startCloudAnalyticsRelay();
+      void this.cloudCheckIn(status);
     })().finally(() => {
       this.wifiHydrationPromise = null;
     });
@@ -994,6 +1155,16 @@ export class DeviceConnectionService {
           this.connectionError.set('');
           return true;
         }
+        // Every other miss, also try the local USB / desktop helper.
+        if (attempts % 2 === 0) {
+          const usbOk = await this.connectToBridge({ silent: true });
+          if (token !== this.wifiRecoveryToken) return false;
+          if (usbOk) {
+            this.recordConnectionEvent('reconnect_success', `Recovered over USB helper after ${attempts} attempt(s).`, 'usb');
+            this.connectionError.set('');
+            return true;
+          }
+        }
         await this.sleep(2000);
       }
       return false;
@@ -1055,13 +1226,23 @@ export class DeviceConnectionService {
   }
 
   private updateDeviceInfoFromStatus(status: FirmwareStatus) {
-    this.deviceInfo.set({
+    const next = {
       serial: status.duid,
       model: status.name,
       firmwareVersion: status.ver,
-      capabilities: ['audio', 'portal', 'mesh'],
+      capabilities: ['audio', 'portal', 'mesh'] as string[],
       pubkeyB64: '',
-    });
+    };
+    const prev = this.deviceInfo();
+    if (
+      prev
+      && prev.serial === next.serial
+      && prev.model === next.model
+      && prev.firmwareVersion === next.firmwareVersion
+    ) {
+      return;
+    }
+    this.deviceInfo.set(next);
   }
 
   private startWifiStatusPolling() {
@@ -1081,14 +1262,24 @@ export class DeviceConnectionService {
 
   private wifiStatusPollDelayMs(): number {
     const status = this.wifi.lastStatus();
-    if (status?.player?.playing) return 15000;
+    // Bible: throttle background work during playback — soft-AP HTTP still
+    // steals cycles from I2S even when /api/status itself avoids SD opens.
+    // Use the quiet window only. A stale player.playing bit must not keep
+    // the fan song list from loading after the track has stopped.
+    if (this.wifi.isDevicePlaying()) return 60000;
     if (this.isUploadBusy(status)) return 1500;
     if (status?.mcu?.lowMemory) return 8000;
-    return 3000;
+    return 4000;
+  }
+
+  private shouldPollHttpDeviceStatus(): boolean {
+    const conn = this.connectionStatus();
+    if (conn === 'wifi') return true;
+    return conn === 'usb' && this.wifi.isConnected();
   }
 
   private scheduleNextWifiStatusPoll() {
-    if (this.connectionStatus() !== 'wifi') return;
+    if (!this.shouldPollHttpDeviceStatus()) return;
     if (this.wifiStatusPollTimer) {
       clearTimeout(this.wifiStatusPollTimer);
     }
@@ -1098,20 +1289,57 @@ export class DeviceConnectionService {
   }
 
   private async pollWifiStatus() {
-    if (this.connectionStatus() !== 'wifi') {
+    if (!this.shouldPollHttpDeviceStatus()) {
       this.stopWifiStatusPolling();
       return;
     }
 
+    const onUsbHelper = this.connectionStatus() === 'usb';
+
     try {
-      const status = await this.wifi.getStatus({ maxAgeMs: 4000, timeoutMs: 5000 });
+      const playing = this.wifi.isDevicePlaying();
+      // Bible — Tiny AP: while I2S is streaming, do NOT hit soft-AP at all.
+      // Status HTTP still steals CPU from the audio task and causes pops even
+      // when the handler itself avoids SD.open. Progress comes from local timer.
+      if (playing) {
+        this.wifiPollFailures = 0;
+        this.scheduleNextWifiStatusPoll();
+        return;
+      }
+      const status = await this.wifi.getStatus({
+        maxAgeMs: 4000,
+        timeoutMs: 5000,
+      });
       this.wifiPollFailures = 0;
       this.wifiRecoveryActive.set(false);
       this.connectionError.set('');
       this.updateDeviceInfoFromStatus(status);
 
+      // SD remount is a power-cycle job — never auto-remount from the portal.
+      // Calling /api/sd/remount (or timing out on it) during boot made the DPA
+      // look like it took forever to come up and could thrash a recovering card.
+      const sdBroken = (status.sdState === 'error' || status.degradedReason === 'sd_unavailable');
+      const sdJustHealed = this.lastSdBroken && !sdBroken;
+      this.lastSdBroken = sdBroken;
+
       const uploadBusy = this.isUploadBusy(status);
-      if ((this.lastUploadBusy && !uploadBusy) || !this.deviceLibrary()) {
+      const libraryEmpty = !this.deviceLibrary()?.tracks?.length;
+      const deviceHasTracks = Number(status.storage?.trackCount || 0) > 0;
+      const stillBooting = status.bootState === 'booting';
+      // Never refresh library/capsules/art while audio is playing — those SD reads pop.
+      // Also stay quiet while the DPA is still powering up (SD/WiFi/HTTP).
+      // Always re-hydrate after SD recovers so studio tracks return.
+      if (
+        !playing
+        && !sdBroken
+        && !stillBooting
+        && (
+          sdJustHealed
+          || (this.lastUploadBusy && !uploadBusy)
+          || !this.deviceLibrary()
+          || (deviceHasTracks && libraryEmpty)
+        )
+      ) {
         await this.runPostUploadRecovery(status);
       }
       this.lastUploadBusy = uploadBusy;
@@ -1126,23 +1354,35 @@ export class DeviceConnectionService {
         this.recordConnectionEvent(
           'disconnect',
           'Status polling stopped getting answers from the DPA and active recovery started.',
-          'wifi',
+          onUsbHelper ? 'usb' : 'wifi',
           this.wifiPollFailures
         );
       }
 
       this.connectionError.set(
-        'DPA WiFi stopped answering. Keeping the last known device UI on screen while reconnect attempts continue.'
+        onUsbHelper
+          ? 'USB helper stopped answering device HTTP controls. Keeping the last known device UI on screen while reconnect attempts continue.'
+          : 'DPA WiFi stopped answering. Keeping the last known device UI on screen while reconnect attempts continue.'
       );
 
-      const recovered = await this.wifi.autoConnect();
+      const recovered = onUsbHelper
+        ? await this.wifi.attachLocalHelperControlPlane()
+        : await this.wifi.autoConnect();
       if (recovered) {
-        this.connectionStatus.set('wifi');
+        if (!onUsbHelper) {
+          this.connectionStatus.set('wifi');
+        }
         const status = this.wifi.lastStatus();
         this.wifiPollFailures = 0;
         this.wifiRecoveryActive.set(false);
         this.connectionError.set('');
-        this.recordConnectionEvent('reconnect_success', 'Recovered WiFi during active status polling.', 'wifi');
+        this.recordConnectionEvent(
+          'reconnect_success',
+          onUsbHelper
+            ? 'Recovered USB helper HTTP controls during active status polling.'
+            : 'Recovered WiFi during active status polling.',
+          onUsbHelper ? 'usb' : 'wifi'
+        );
         if (status) {
           this.updateDeviceInfoFromStatus(status);
           await this.runPostUploadRecovery(status);
@@ -1157,6 +1397,7 @@ export class DeviceConnectionService {
 
   private async runPostUploadRecovery(status: FirmwareStatus) {
     if (this.postUploadRecoveryInFlight) return;
+    if (this.wifi.isDevicePlaying(status) || this.wifi.isDevicePlaying()) return;
     this.postUploadRecoveryInFlight = true;
     try {
       await this.refreshWifiLibrary();

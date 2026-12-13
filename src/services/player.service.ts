@@ -4,7 +4,7 @@ import { DeviceConnectionService } from './device-connection.service';
 import { DeviceBridgeService } from './device-bridge.service';
 import { CryptoService } from './crypto.service';
 import { BLE_CMD } from './device-ble.service';
-import { Manifest, TrackRef } from '../types';
+import { FirmwareStatus, Manifest, TrackRef } from '../types';
 import { DEFAULT_COVER_DATA_URL } from '../default-cover';
 
 export interface PlayerTrack {
@@ -38,10 +38,36 @@ export class PlayerService {
 
   private timer: any;
   private wifiPollTimer: any;
+  private volumeSendTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Ignore remote volume while the user is dragging / recently adjusted the slider. */
+  private volumeHoldUntil = 0;
+  /** Ignore remote play/pause briefly after a local transport command. */
+  private playbackHoldUntil = 0;
   private readonly SNIPPET_LIMIT = 30; // seconds
+  private readonly VOLUME_HOLD_MS = 3000;
+  private readonly VOLUME_DEBOUNCE_MS = 300;
+  private readonly PLAYBACK_HOLD_MS = 4000;
 
   private canUseDeviceHttpControls(connection = this.deviceService.connectionStatus()): boolean {
-    return connection === 'wifi' || (connection === 'usb' && this.bridge.usesLocalHelperHttp());
+    return connection === 'wifi'
+      || (connection === 'usb' && this.bridge.usesLocalHelperHttp() && this.deviceService.wifi.isConnected());
+  }
+
+  private applyRemoteVolume(level: number | undefined) {
+    if (level === undefined || !Number.isFinite(level)) return;
+    if (Date.now() < this.volumeHoldUntil) return;
+    this.volume.set(Math.max(0, Math.min(100, Math.round(level))));
+  }
+
+  private queueDeviceVolume(level: number) {
+    if (this.volumeSendTimer) clearTimeout(this.volumeSendTimer);
+    this.volumeSendTimer = setTimeout(() => {
+      this.volumeSendTimer = null;
+      const conn = this.deviceService.connectionStatus();
+      if (!this.canUseDeviceHttpControls(conn)) return;
+      // Send the latest held value once — avoids flooding ESP32 soft-AP during drag.
+      void this.deviceService.wifi.setVolume(this.volume());
+    }, this.VOLUME_DEBOUNCE_MS);
   }
 
   effectiveDuration = computed(() => {
@@ -58,9 +84,7 @@ export class PlayerService {
 
       this.isPlaying.set(status.player.playing);
       this.currentTime.set(Math.floor(status.player.posMs / 1000));
-      if (status.audio?.volume !== undefined) {
-        this.volume.set(status.audio.volume);
-      }
+      this.applyRemoteVolume(status.audio?.volume);
       const duration = this.effectiveDuration();
       if (duration > 0) {
         this.progress.set((this.currentTime() / duration) * 100);
@@ -72,16 +96,126 @@ export class PlayerService {
       const status = this.deviceService.wifi.lastStatus();
       if (!status || !this.canUseDeviceHttpControls()) return;
 
-      this.isPlaying.set(status.player.playing);
-      this.currentTime.set(Math.floor(status.player.posMs / 1000));
-      if (status.audio?.volume !== undefined) {
-        this.volume.set(status.audio.volume);
+      // Device already playing when Fan Portal connects → show now-playing bar.
+      if (status.player?.playing === true && !this.currentTrack()) {
+        this.adoptDeviceNowPlaying(status);
+        return;
       }
+
+      const remotePlaying = status.player?.playing === true;
+      if (Date.now() >= this.playbackHoldUntil) {
+        if (this.isPlaying() !== remotePlaying) this.isPlaying.set(remotePlaying);
+      } else if (remotePlaying && !this.isPlaying()) {
+        this.isPlaying.set(true);
+      }
+
+      // Prefer local timer while playing — only hard-sync if we drifted >2s.
+      if (Date.now() >= this.playbackHoldUntil) {
+        const remoteSec = Math.floor((status.player?.posMs ?? 0) / 1000);
+        if (!this.isPlaying() || Math.abs(remoteSec - this.currentTime()) > 2) {
+          if (this.currentTime() !== remoteSec) this.currentTime.set(remoteSec);
+        }
+      }
+      this.applyRemoteVolume(status.audio?.volume);
       const duration = this.effectiveDuration();
       if (duration > 0) {
-        this.progress.set((this.currentTime() / duration) * 100);
+        const nextProgress = Math.min(100, (this.currentTime() / duration) * 100);
+        if (Math.abs(nextProgress - this.progress()) > 0.5) this.progress.set(nextProgress);
+      }
+
+      // Only re-adopt when the device actually changed tracks.
+      if (remotePlaying && this.currentTrack()) {
+        const fwPath = status.player?.trackId || '';
+        const cur = this.currentTrack()!;
+        if (fwPath && cur.blobId && fwPath !== cur.blobId) {
+          this.adoptDeviceNowPlaying(status);
+        }
       }
     });
+
+    // Library may arrive after status — retry adopt once tracks exist.
+    effect(() => {
+      const lib = this.deviceService.deviceLibrary();
+      const status = this.deviceService.wifi.lastStatus();
+      if (!lib?.tracks?.length || !status?.player?.playing || this.currentTrack()) return;
+      if (!this.canUseDeviceHttpControls()) return;
+      this.adoptDeviceNowPlaying(status);
+    });
+  }
+
+  /** Populate the Fan player bar from firmware status (already-playing connect). */
+  adoptDeviceNowPlaying(status: FirmwareStatus) {
+    const path = (status.player?.trackId || '').trim();
+    const title = (status.player?.trackTitle || status.player?.nowPlaying || 'Now Playing').trim();
+    if (!path && !title) return;
+
+    const lib = this.deviceService.deviceLibrary();
+    const match = lib?.tracks?.find((t) =>
+      (!!path && (t.blobId === path || t.id.endsWith(path) || t.title === title))
+      || (!!title && t.title === title)
+    );
+    const albumMeta = lib?.albums?.[0];
+    // Prefer already-cached album art / data URL — never force a live /api/art hit mid-play.
+    const cover = albumMeta?.artworkUrl
+      || this.deviceService.wifi.preferredCoverArtUrl()
+      || DEFAULT_COVER_DATA_URL;
+    // If cover still points at live device art while playing, swap to default to protect SD.
+    const safeCover = (this.deviceService.wifi.isDevicePlaying(status) && /\/api\/art(\?|$)/.test(cover))
+      ? DEFAULT_COVER_DATA_URL
+      : cover;
+    const durationSec = match?.durationSec
+      || Math.max(1, Math.round((status.player?.durationMs || 0) / 1000));
+    const nextId = match?.id || path || 'device-now-playing';
+    const nextTitle = match?.title || title;
+    const nextBlob = path || match?.blobId || '';
+    const cur = this.currentTrack();
+
+    // Same track already shown — do not replace the object (prevents UI flash).
+    if (cur && (cur.blobId === nextBlob || cur.id === nextId) && cur.title === nextTitle) {
+      if (status.player?.playing === true && !this.isPlaying()) {
+        this.isPlaying.set(true);
+        this.startTimer();
+      }
+      return;
+    }
+
+    this.currentTrack.set({
+      id: nextId,
+      title: nextTitle,
+      artist: (status.artist || '').trim() || cur?.artist || 'Artist',
+      album: (status.album || '').trim() || albumMeta?.title || cur?.album || 'Album',
+      duration: durationSec,
+      coverUrl: cur?.coverUrl || safeCover,
+      blobId: nextBlob,
+    });
+
+    if (lib?.tracks?.length && this.queue().length === 0) {
+      this.queue.set(
+        lib.tracks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: (status.artist || '').trim() || 'Artist',
+          album: (status.album || '').trim() || albumMeta?.title || 'Album',
+          duration: t.durationSec,
+          coverUrl: safeCover,
+          blobId: t.blobId || t.id,
+        }))
+      );
+    }
+
+    this.currentTime.set(Math.floor((status.player?.posMs || 0) / 1000));
+    const duration = this.effectiveDuration();
+    if (duration > 0) {
+      this.progress.set(Math.min(100, (this.currentTime() / duration) * 100));
+    }
+    this.applyRemoteVolume(status.audio?.volume);
+    this.isPlaying.set(status.player?.playing === true);
+    if (this.isPlaying()) this.startTimer();
+    else this.stopTimer();
+  }
+
+  private markLocalPlaybackCommand() {
+    this.playbackHoldUntil = Date.now() + this.PLAYBACK_HOLD_MS;
   }
 
   setQueueFromManifest(manifest: Manifest, albumInfo: { artist: string, title: string }) {
@@ -117,18 +251,34 @@ export class PlayerService {
     }
 
     if (this.canUseDeviceHttpControls(conn)) {
+      this.markLocalPlaybackCommand();
+      // Engage SD-quiet only — never fetch cover on the play edge (that was
+      // opening SD as I2S started and created the pops).
+      this.deviceService.wifi.markPlaybackQuiet();
       if (track) {
-        this.currentTrack.set(track);
+        const safeCover = this.deviceService.wifi.playbackSafeCoverUrl(track.coverUrl) || track.coverUrl;
+        this.currentTrack.set({ ...track, coverUrl: safeCover || track.coverUrl });
         this.progress.set(0);
         this.currentTime.set(0);
-        // Prefer indexed track selection for direct firmware WiFi playback.
-        const idx = this.queue().findIndex(t => t.id === track.id);
-        if (idx >= 0) {
-          await this.deviceService.wifi.selectTrack(idx);
-          this.isPlaying.set(true);
-          this.startTimer();
-          return;
+        // Prefer path-based play (blobId / firmware file) — index select can miss
+        // after library reshuffles and was a common Fan Portal “wrong track” path.
+        const filePath = track.blobId || '';
+        let started = false;
+        if (filePath.includes('/') || /\.(wav|dpa)$/i.test(filePath)) {
+          started = await this.deviceService.wifi.playFile(filePath);
         }
+        if (!started) {
+          const idx = this.queue().findIndex(t => t.id === track.id);
+          if (idx >= 0) {
+            started = await this.deviceService.wifi.selectTrack(idx);
+          }
+        }
+        if (!started) {
+          await this.deviceService.wifi.sendCommand(BLE_CMD.PLAY);
+        }
+        this.isPlaying.set(true);
+        this.startTimer();
+        return;
       }
       await this.deviceService.wifi.sendCommand(BLE_CMD.PLAY);
       this.isPlaying.set(true);
@@ -195,6 +345,7 @@ export class PlayerService {
 
   pause() {
     const conn = this.deviceService.connectionStatus();
+    this.markLocalPlaybackCommand();
     if (conn === 'bluetooth') {
       this.deviceService.ble.sendCommand(BLE_CMD.PAUSE);
     } else if (this.canUseDeviceHttpControls(conn)) {
@@ -208,6 +359,7 @@ export class PlayerService {
 
   stop() {
     const conn = this.deviceService.connectionStatus();
+    this.markLocalPlaybackCommand();
     if (this.canUseDeviceHttpControls(conn)) {
       void this.deviceService.wifi.stopPlayback();
     }
@@ -266,9 +418,10 @@ export class PlayerService {
   async volumeUp() {
     const newVol = Math.min(100, this.volume() + 5);
     this.volume.set(newVol);
+    this.volumeHoldUntil = Date.now() + this.VOLUME_HOLD_MS;
     const conn = this.deviceService.connectionStatus();
     if (this.canUseDeviceHttpControls(conn)) {
-      await this.deviceService.wifi.setVolume(newVol);
+      this.queueDeviceVolume(newVol);
     } else if (conn === 'bluetooth') {
       await this.deviceService.ble.sendCommand(BLE_CMD.VOLUME_UP);
     }
@@ -277,71 +430,51 @@ export class PlayerService {
   async volumeDown() {
     const newVol = Math.max(0, this.volume() - 5);
     this.volume.set(newVol);
+    this.volumeHoldUntil = Date.now() + this.VOLUME_HOLD_MS;
     const conn = this.deviceService.connectionStatus();
     if (this.canUseDeviceHttpControls(conn)) {
-      await this.deviceService.wifi.setVolume(newVol);
+      this.queueDeviceVolume(newVol);
     } else if (conn === 'bluetooth') {
       await this.deviceService.ble.sendCommand(BLE_CMD.VOLUME_DOWN);
     }
   }
 
   async setVolume(vol: number) {
-    this.volume.set(vol);
+    const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+    this.volume.set(clamped);
+    this.volumeHoldUntil = Date.now() + this.VOLUME_HOLD_MS;
     const conn = this.deviceService.connectionStatus();
     if (this.canUseDeviceHttpControls(conn)) {
-      await this.deviceService.wifi.setVolume(vol);
+      this.queueDeviceVolume(clamped);
+    }
+  }
+
+  /** Seek to a progress percentage (0–100). Updates local UI immediately; syncs to device when WiFi/USB helper is live. */
+  async seekToPercent(percent: number) {
+    const duration = this.effectiveDuration();
+    if (duration <= 0) return;
+    const clamped = Math.max(0, Math.min(100, percent));
+    const seconds = Math.floor((clamped / 100) * duration);
+    this.currentTime.set(seconds);
+    this.progress.set(clamped);
+
+    const conn = this.deviceService.connectionStatus();
+    if (this.canUseDeviceHttpControls(conn)) {
+      await this.deviceService.wifi.seekTo(seconds * 1000);
     }
   }
 
   startWifiPolling() {
+    // Bible — "The Tiny AP Being Treated Like a Big Web Server":
+    // ConnectionService already polls /api/status. A second player poll hammered
+    // the soft-AP during playback and caused SPI/I2S pops. Sync only from
+    // lastStatus() via the effect above + the local progress timer.
     this.stopWifiPolling();
-    this.wifiPollTimer = setInterval(async () => {
-      if (!this.canUseDeviceHttpControls()) {
-        this.stopWifiPolling();
-        return;
-      }
-      try {
-        const playing = this.isPlaying();
-        const status = await this.deviceService.wifi.getStatus({
-          maxAgeMs: playing ? 12000 : 5000,
-          timeoutMs: 2500,
-        });
-        if (!status?.player) return;
-
-        this.isPlaying.set(status.player.playing);
-        this.currentTime.set(Math.floor((status.player.posMs ?? 0) / 1000));
-
-        if (status.audio?.volume !== undefined) {
-          this.volume.set(status.audio.volume);
-        }
-
-        const duration = this.effectiveDuration();
-        if (duration > 0) {
-          this.progress.set(Math.min(100, (this.currentTime() / duration) * 100));
-        }
-
-        if (status.player.trackTitle && this.currentTrack()) {
-          const cur = this.currentTrack()!;
-          const fwTitle = status.player.trackTitle;
-          const fwPath = status.player.trackId || '';
-          const curPath = cur.blobId || '';
-          if (fwPath && curPath && fwPath !== curPath) {
-            this.currentTrack.set({ ...cur, title: fwTitle, blobId: fwPath });
-          }
-        }
-
-        if (!status.player.playing && this.isPlaying()) {
-          this.isPlaying.set(false);
-        }
-      } catch {
-        // network hiccup — keep polling
-      }
-    }, 2000);
   }
 
   private stopWifiPolling() {
     if (this.wifiPollTimer) {
-      clearInterval(this.wifiPollTimer);
+      clearTimeout(this.wifiPollTimer);
       this.wifiPollTimer = null;
     }
   }

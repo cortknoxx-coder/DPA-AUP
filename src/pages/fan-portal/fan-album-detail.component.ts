@@ -1,5 +1,5 @@
 
-import { Component, inject, computed, signal, Input, effect } from '@angular/core';
+import { Component, inject, computed, signal, effect, input, untracked } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { DataService } from '../../services/data.service';
 import { PlayerService, PlayerTrack } from '../../services/player.service';
@@ -10,6 +10,8 @@ import { DEFAULT_COVER_DATA_URL } from '../../default-cover';
 import { CompiledAlbumViewComponent } from '../../components/compiled-album-view/compiled-album-view.component';
 import { PrivateIngestSummary } from '../../services/private-ingest.service';
 import { PrivateIngestPublicService } from '../../services/private-ingest-public.service';
+import { applyAlbumAccent, resetAlbumAccent } from '../../design/tokens';
+import { isDurableArtworkUrl } from '../../services/device-content.utils';
 
 const FALLBACK_THEME: Theme = {
   albumColor: { primary: '#4f46e5', accent: '#06b6d4', background: '#020617' },
@@ -43,14 +45,16 @@ export class FanAlbumDetailComponent {
   playerService = inject(PlayerService);
   defaultCover = DEFAULT_COVER_DATA_URL;
 
-  @Input() id!: string;
+  /** Route param `album/:id` — signal input so effects only re-run on id change. */
+  id = input.required<string>();
   connectedAlbum = computed(() => this.connectionService.connectedAlbum());
   deviceStatus = computed(() => this.connectionService.deviceStatus());
 
   // Use dataService for metadata, fall back to deviceLibrary info for firmware albums.
   // When WiFi-connected, prefer device-reported artist/album over mock DataService.
   albumMetadata = computed<Album | null>(() => {
-    const fromData = this.dataService.getAlbum(this.id)();
+    const albumId = this.id();
+    const fromData = this.dataService.getAlbum(albumId)();
     const connectedAlbum = this.connectedAlbum();
     const deviceArtist = connectedAlbum?.artistName || this.deviceStatus()?.artist || '';
     const deviceAlbum = connectedAlbum?.title || this.deviceStatus()?.album || '';
@@ -68,13 +72,20 @@ export class FanAlbumDetailComponent {
     }
 
     const lib = this.connectionService.deviceLibrary();
-    const libAlbum = lib?.albums?.find(a => a.id === this.id);
-    if (libAlbum) {
+    const duid = this.deviceStatus()?.duid || this.connectionService.deviceInfo()?.serial || '';
+    const libAlbum = lib?.albums?.find(a => a.id === albumId)
+      || ((albumId === duid || albumId === connectedAlbum?.id) ? lib?.albums?.[0] : undefined);
+    if (libAlbum || (connectedAlbum && (albumId === connectedAlbum.id || albumId === duid))) {
+      const album = libAlbum || {
+        id: connectedAlbum!.id,
+        title: connectedAlbum!.title,
+        artworkUrl: connectedAlbum!.artworkUrl,
+      };
       return {
         id: '0',
-        albumId: libAlbum.id,
+        albumId: album.id,
         artistId: 'device',
-        title: deviceAlbum || libAlbum.title || connectedAlbum?.title || 'DPA Album',
+        title: deviceAlbum || album.title || connectedAlbum?.title || 'DPA Album',
         artistName: deviceArtist || connectedAlbum?.artistName || 'Artist',
         skuType: 'premium',
         status: 'ready',
@@ -85,7 +96,7 @@ export class FanAlbumDetailComponent {
         tracks: [],
         dcnpEvents: [],
         booklet: { credits: '', gallery: [], videos: [] },
-        artworkUrl: libAlbum.artworkUrl || connectedAlbum?.artworkUrl || '',
+        artworkUrl: album.artworkUrl || connectedAlbum?.artworkUrl || '',
       };
     }
     return null;
@@ -114,6 +125,9 @@ export class FanAlbumDetailComponent {
   /** Set of trackIds the fan has hearted */
   favorites = signal<Set<string>>(new Set());
   private firmwarePathByTrackId = signal<Record<string, string>>({});
+  private loadGeneration = 0;
+  private lastAccentKey = '';
+  private lastSoftWifiRefreshKey = '';
 
   /** Per-track artwork URLs from device */
   trackArtUrls = computed(() => {
@@ -127,39 +141,56 @@ export class FanAlbumDetailComponent {
 
   /** Album cover URL from device (fallback for tracks without per-track art) */
   albumCoverUrl = computed(() => {
-    if (this.connectionService.connectionStatus() === 'wifi') {
-      const liveArtwork = this.connectionService.deviceLibrary()?.albums?.find((album) => album.id === this.id)?.artworkUrl
-        || this.connectedAlbum()?.artworkUrl
-        || this.connectionService.deviceLibrary()?.albums?.[0]?.artworkUrl
-        || '';
-      if (liveArtwork) return liveArtwork;
-    }
-    return this.albumMetadata()?.artworkUrl || '';
+    const cached = this.wifi.coverDataUrl();
+    if (cached) return cached;
+    const stored = this.albumMetadata()?.artworkUrl || '';
+    if (isDurableArtworkUrl(stored) && !this.wifi.isLiveDeviceArtUrl(stored)) return stored;
+    const libraryArt = this.connectedAlbum()?.artworkUrl || '';
+    if (isDurableArtworkUrl(libraryArt) && !this.wifi.isLiveDeviceArtUrl(libraryArt)) return libraryArt;
+    return '';
   });
 
   constructor() {
+    // Hard load only when album id changes — never tied to connection flaps
+    // (those used to flip isLoading and cause the page to blink).
+    effect(() => {
+      const albumId = this.id();
+      // loadManifest reads live device signals. Leave those untracked so a
+      // status tick cannot restart the load and pin the page on the skeleton.
+      untracked(() => void this.loadManifest(albumId, { showSkeleton: true }));
+    }, { allowSignalWrites: true });
+
+    // Soft live refresh when device HTTP is available; keep current UI on screen.
+    effect(() => {
+      const albumId = this.id();
+      const httpReady = this.connectionService.deviceHttpAvailable();
+      if (!httpReady) {
+        this.lastSoftWifiRefreshKey = '';
+        return;
+      }
+      const key = `${albumId}:http`;
+      if (key === this.lastSoftWifiRefreshKey) return;
+      this.lastSoftWifiRefreshKey = key;
+      untracked(() => {
+        void this.loadManifest(albumId, { showSkeleton: false });
+        void this.refreshFavoritesFromDevice();
+      });
+    }, { allowSignalWrites: true });
+
     effect(() => {
       const m = this.manifest();
-      if (m) {
-        if (this.connectionService.connectionStatus() === 'wifi') {
-          this.refreshAnalyticsFromDevice(m);
-        } else {
-          const counts: Record<string, number> = {};
-          for (const t of m.tracks) {
-            counts[t.trackId] = 0;
-          }
-          this.trackPlayCounts.set(counts);
-        }
-      }
-    }, { allowSignalWrites: true });
-    effect(() => {
-      this.loadManifest(this.id);
-    }, { allowSignalWrites: true });
-    effect(() => {
+      if (!m) return;
       if (this.connectionService.connectionStatus() === 'wifi') {
-        this.refreshFavoritesFromDevice();
+        void this.refreshAnalyticsFromDevice(m);
+      } else {
+        const counts: Record<string, number> = {};
+        for (const t of m.tracks) {
+          counts[t.trackId] = 0;
+        }
+        this.trackPlayCounts.set(counts);
       }
     }, { allowSignalWrites: true });
+
     effect(() => {
       const albumId = this.albumMetadata()?.albumId;
       if (!albumId) {
@@ -168,32 +199,75 @@ export class FanAlbumDetailComponent {
       }
       void this.loadIngestSummary(albumId);
     }, { allowSignalWrites: true });
+
+    effect(() => {
+      const cover = this.albumCoverUrl();
+      const accentKey = this.normalizeAccentKey(cover);
+      if (!accentKey) return; // keep last accent during transient empty cover
+      if (accentKey === this.lastAccentKey) return;
+      this.lastAccentKey = accentKey;
+      void applyAlbumAccent(cover);
+    });
   }
 
-  async loadManifest(albumId: string) {
-    this.isLoading.set(true);
+  ngOnDestroy() {
+    resetAlbumAccent();
+  }
+
+  private normalizeAccentKey(url: string | null | undefined): string {
+    if (!url) return '';
+    try {
+      const parsed = new URL(url, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+      parsed.searchParams.delete('rev');
+      parsed.searchParams.delete('t');
+      return `${parsed.origin}${parsed.pathname}?path=${parsed.searchParams.get('path') ?? ''}`;
+    } catch {
+      return url;
+    }
+  }
+
+  async loadManifest(albumId: string, options?: { showSkeleton?: boolean }) {
+    const showSkeleton = options?.showSkeleton !== false;
+    const generation = ++this.loadGeneration;
+    if (showSkeleton || !this.manifest()) {
+      this.isLoading.set(true);
+    }
     try {
       let manifestData: Manifest;
 
       if (this.connectionService.isSimulationMode()) {
         manifestData = this.createMockManifest(albumId);
+      } else       if (this.connectionService.deviceHttpAvailable()) {
+        manifestData = await this.createFirmwareManifest(albumId);
       } else if (this.connectionService.connectionStatus() === 'wifi') {
         manifestData = await this.createFirmwareManifest(albumId);
       } else {
         manifestData = await this.bridge.getManifest(albumId);
       }
-      
+
+      if (generation !== this.loadGeneration) return;
+
+      // Never clobber a good track list with an empty mid-play refresh.
+      const prev = this.manifest();
+      if ((!manifestData.tracks?.length) && prev?.tracks?.length) {
+        return;
+      }
+
       this.manifest.set(manifestData);
-      
+
       const artistName = this.albumMetadata()?.artistName || 'Unknown Artist';
       const albumTitle = this.albumMetadata()?.title || 'Unknown Album';
       this.playerService.setQueueFromManifest(manifestData, { artist: artistName, title: albumTitle });
 
     } catch (e) {
       console.error('Failed to load manifest', e);
-      this.manifest.set(null);
+      if (generation === this.loadGeneration && showSkeleton) {
+        this.manifest.set(null);
+      }
     } finally {
-      this.isLoading.set(false);
+      if (generation === this.loadGeneration) {
+        this.isLoading.set(false);
+      }
     }
   }
 
@@ -230,8 +304,29 @@ export class FanAlbumDetailComponent {
   }
 
   private async createFirmwareManifest(albumId: string): Promise<Manifest> {
-    const tracks = await this.wifi.getDeviceTracks();
     const album = this.albumMetadata();
+    const previous = this.manifest();
+
+    // While playing, getDeviceTracks() returns the last list and does not open SD.
+    let tracks = await this.wifi.getDeviceTracks();
+    if (!tracks.length) {
+      const libTracks = this.connectionService.fanLibrary()?.tracks || [];
+      if (libTracks.length) {
+        tracks = libTracks.map((t, i) => ({
+          index: Math.max(0, (t.trackNo || i + 1) - 1),
+          filename: t.blobId || '',
+          title: t.title,
+          sizeMB: 0,
+          plays: 0,
+          durationMs: Math.max(0, (t.durationSec || 0) * 1000),
+          format: (t.codec || '').includes('dpa') ? 'dpa' as const : 'wav' as const,
+        }));
+      }
+    }
+    if (!tracks.length && previous?.tracks?.length) {
+      return previous;
+    }
+
     const trackRefs = tracks.map((t, i) => ({
       trackId: `fw-${t.index}`,
       blobId: t.filename,
@@ -240,12 +335,14 @@ export class FanAlbumDetailComponent {
       trackNo: i + 1,
       durationSec: Math.max(0, Math.round(t.durationMs / 1000)),
     }));
-    this.firmwarePathByTrackId.set(
-      trackRefs.reduce((acc, t) => {
-        acc[t.trackId] = t.blobId;
-        return acc;
-      }, {} as Record<string, string>)
-    );
+    if (trackRefs.length) {
+      this.firmwarePathByTrackId.set(
+        trackRefs.reduce((acc, t) => {
+          acc[t.trackId] = t.blobId;
+          return acc;
+        }, {} as Record<string, string>)
+      );
+    }
     return {
       version: 1,
       albumId: album?.albumId || albumId,
@@ -289,19 +386,7 @@ export class FanAlbumDetailComponent {
       coverUrl,
       blobId: track.blobId
     };
-    const conn = this.connectionService.connectionStatus();
-    if (conn === 'wifi') {
-      const path = this.firmwarePathByTrackId()[track.trackId] || track.blobId;
-      this.wifi.playFile(path).then(ok => {
-        if (ok) {
-          this.playerService.currentTrack.set(playerTrack);
-          this.playerService.isPlaying.set(true);
-          this.playerService.currentTime.set(0);
-          this.playerService.progress.set(0);
-        }
-      });
-      return;
-    }
+    // Always go through PlayerService so WiFi/USB helper, timer, and volume hold stay in sync.
     this.playerService.play(playerTrack);
   }
 
@@ -327,17 +412,23 @@ export class FanAlbumDetailComponent {
 
   handleAlbumCoverError(event: Event) {
     const localArtwork = this.albumMetadata()?.artworkUrl || '';
-    const liveCandidates = this.connectionService.connectionStatus() === 'wifi'
+    const playing = this.wifi.isDevicePlaying();
+    const liveCandidates = (!playing && this.connectionService.deviceHttpAvailable())
       ? this.wifi.coverArtCandidateUrls()
       : [];
-    this.advanceImageFallback(event, [...liveCandidates, localArtwork, this.defaultCover].filter(Boolean));
+    this.advanceImageFallback(event, [
+      ...liveCandidates,
+      this.wifi.playbackSafeCoverUrl(localArtwork),
+      this.defaultCover,
+    ].filter(Boolean));
   }
 
   handleTrackArtError(event: Event, trackId: string) {
     const path = this.firmwarePathByTrackId()[trackId];
+    const playing = this.wifi.isDevicePlaying();
     this.advanceImageFallback(event, [
-      ...(path ? this.wifi.trackArtCandidateUrls(path) : []),
-      this.albumCoverUrl(),
+      ...((!playing && path) ? this.wifi.trackArtCandidateUrls(path) : []),
+      this.wifi.playbackSafeCoverUrl(this.albumCoverUrl()),
       this.defaultCover,
     ].filter(Boolean));
   }
@@ -388,6 +479,8 @@ export class FanAlbumDetailComponent {
 
   private async refreshAnalyticsFromDevice(m: Manifest) {
     try {
+      // Analytics hits SD — skip entirely while a track is playing.
+      if (this.wifi.isDevicePlaying()) return;
       const analytics = await this.wifi.getAnalytics();
       if (!analytics.length) {
         console.warn('[FanAlbum] Analytics returned empty — device may have no play history yet');
@@ -427,8 +520,13 @@ export class FanAlbumDetailComponent {
   private advanceImageFallback(event: Event, candidates: string[]) {
     const target = event.target;
     if (!(target instanceof HTMLImageElement)) return;
+    const playing = this.wifi.isDevicePlaying();
     const current = this.normalizeImageUrl(target.currentSrc || target.src);
-    const next = candidates.find((candidate) => this.normalizeImageUrl(candidate) !== current);
+    const next = candidates.find((candidate) => {
+      if (this.normalizeImageUrl(candidate) === current) return false;
+      if (playing && this.wifi.isLiveDeviceArtUrl(candidate)) return false;
+      return true;
+    });
     if (next) {
       target.src = next;
     }

@@ -77,9 +77,12 @@ export class TrackListComponent {
       }
       return effectiveDeviceTracks.map((t, i) => {
         const leaf = t.filename.split('/').pop() || t.filename;
-        // Per-track art: local DataService first, then device /api/art, then album cover fallback
+        // Per-track art: local DataService first, then device /api/art, then album cover fallback.
+        // While playing, never keep a live /api/art URL in <img src> (shared SD SPI = pops).
         const localArt = localByFilename.get(leaf);
         const deviceArt = localArt || this.connectionService.wifi.trackArtUrl(t.filename);
+        const safeArt = this.connectionService.wifi.playbackSafeCoverUrl(deviceArt)
+          || (!this.connectionService.wifi.isDevicePlaying() ? deviceArt : '');
         return {
           index: i,
           title: t.title,
@@ -94,7 +97,7 @@ export class TrackListComponent {
             counts[t.filename] ??
             counts[t.filename.split('/').pop() || ''] ??
             0,
-          artworkUrl: deviceArt,
+          artworkUrl: safeArt,
           isDevice: true,
         };
       });
@@ -433,21 +436,34 @@ export class TrackListComponent {
 
     const a = this.album();
     const title = file.name.replace(/\.[^/.]+$/, '');
-    const dpa1Header = this.cryptoService.buildDpa1Header({
-      format: 1,
-      sampleRate: wavInfo.sampleRate,
-      channels: wavInfo.channels,
-      bitsPerSample: wavInfo.bitsPerSample,
-      durationMs: wavInfo.durationMs,
-      title,
-      originalFilename: file.name,
-      artist: a?.artistName,
-      album: a?.title,
-    }, file.size);
-
-    const dpaBlob = new Blob([dpa1Header.buffer as ArrayBuffer, file]);
     const rawStem = file.name.replace(/\.[^/.]+$/, '');
     const deviceFilename = this.sanitizeDeviceFilename(rawStem) + '.dpa';
+
+    // Phase 5: DUID-bound AES-GCM .dpa before every device upload
+    this.updateItemStatus(item.id, 'processing', 25);
+    let dpaBlob: Blob;
+    try {
+      const wavBuf = await file.arrayBuffer();
+      const encrypted = await this.cryptoService.packageWavAsDpaEncrypted(
+        wavBuf,
+        {
+          format: 1,
+          sampleRate: wavInfo.sampleRate,
+          channels: wavInfo.channels,
+          bitsPerSample: wavInfo.bitsPerSample,
+          durationMs: wavInfo.durationMs,
+          title,
+          originalFilename: file.name,
+          artist: a?.artistName,
+          album: a?.title,
+        },
+        duid
+      );
+      dpaBlob = new Blob([encrypted], { type: 'application/octet-stream' });
+    } catch (err) {
+      this.failUpload(item.id, err instanceof Error ? err.message : 'Failed to encrypt track for device.');
+      return;
+    }
 
     this.updateItemStatus(item.id, 'transferring', 0);
     this.uploadActiveOrSettling = true;

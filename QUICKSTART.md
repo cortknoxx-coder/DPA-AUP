@@ -69,40 +69,47 @@ ls /dev/ttyACM*                 # Should show /dev/ttyACM0 (or similar)
 
 ---
 
-## Daily Dev Session
+## Daily Dev Session (macOS — full copy-paste)
 
-### 1. Pull latest
+### 1. Pull latest + start portal (one terminal)
+
+This starts the website **and** the USB/WiFi helper together. Paste the whole block:
 
 ```bash
-cd ~/Documents/DPA-AUP
+cd /Users/corts/Documents/GitHub/DPA-AUP
+git fetch origin
+git checkout cursor/cloud-agent-1797059289126-je283
 git pull
-```
-
-### 2. Build & flash firmware
-
-```bash
-cd firmware/dpa-esp32
-pio run                                              # Build
-ls /dev/ttyACM*                                      # Find the port
-pio run --target upload --upload-port /dev/ttyACM0    # Flash
-pio device monitor -p /dev/ttyACM0 -b 115200         # Serial monitor
-```
-
-> Replace `ttyACM0` with whatever `ls /dev/ttyACM*` shows.
-> If flash fails: **hold BOOT → tap RST → release BOOT**, then re-run upload.
-> `Ctrl+C` to exit serial monitor.
-
-### 3. Run Creator / Fan Portal
-
-Open a **new terminal tab**:
-
-```bash
-cd ~/Documents/DPA-AUP
 npm install --legacy-peer-deps
 npm run dev
 ```
 
-Open **http://localhost:3000** in Chrome.
+Then:
+1. Open the URL printed in the terminal (usually **http://localhost:3000**) in Chrome
+2. Hard-refresh the page (`Cmd+Shift+R`)
+3. Join the DPA WiFi on your Mac if you are not already on it
+4. In the portal, tap **WiFi Direct**
+5. In the browser console, confirm `Connected via direct (http://192.168.4.1)`
+
+Playback must use that direct IP, the same path as the on-device page. The dev proxy (`/dpa-api`) adds a hop that pops the audio. The on-device dashboard at **http://192.168.4.1** is the clean reference if the portal ever sounds wrong.
+
+Leave that terminal window open while you use the portal. Stop it later with `Ctrl+C`.
+
+### 2. Build & flash firmware (only when updating device software)
+
+Open a **new** terminal tab and paste:
+
+```bash
+cd /Users/corts/Documents/GitHub/DPA-AUP/firmware/dpa-esp32
+pio run
+ls /dev/cu.usbmodem*
+pio run --target upload --upload-port /dev/cu.usbmodem101
+pio device monitor -p /dev/cu.usbmodem101 -b 115200
+```
+
+> Replace `usbmodem101` with whatever `ls /dev/cu.usbmodem*` shows.
+> If flash fails: **hold BOOT → tap RST → release BOOT**, then re-run upload.
+> `Ctrl+C` to exit serial monitor.
 
 ---
 
@@ -138,3 +145,5 @@ pio device monitor -p /dev/cu.usbmodem101 -b 115200
 | Flash fails with "no serial data" | Wrong port — run `ls /dev/ttyACM*` and use the correct one |
 | `npm install` fails | Try `npm install --legacy-peer-deps` |
 | Build too big for flash | Already fixed — custom partition at 31.5% usage |
+| Pops/clicks in the portal, clean on `192.168.4.1` | Portal must connect **direct** to the device IP, not `/dpa-api`. Pull this branch, restart `npm run dev`, hard-refresh, reconnect. Console should say `Connected via direct`. Do not fetch cover art off SD at the moment play starts. |
+| Studio tracks show 0 / DEGRADED after play | Power-cycle the DPA. Do not auto-remount SD from the portal during boot. Empty SD status must not wipe the album track list. |
