@@ -152,19 +152,18 @@ export class DeviceWifiService {
       });
     }
 
-    if (IS_DEV_PROXY) {
-      // Prefer the local helper first: IDE preview ports (e.g. :63351) often lack
-      // /dpa-api, and the helper fails fast when it is not running so ng-serve
-      // proxy can still win on a normal :4200 session.
-      planes.push({ control: HELPER_API_BASE, upload: HELPER_UPLOAD_BASE, label: 'local-helper' });
-      planes.push({ control: DEV_API_BASE, upload: DEV_UPLOAD_BASE, label: 'dev-proxy' });
-    }
-
+    // Direct IP matches the on-device dashboard (no pops). The ng-serve proxy
+    // forces Connection: close on every request and was the portal-only pop path.
     planes.push({
       control: `http://${ip}`,
       upload: `http://${ip}:81`,
       label: 'direct',
     });
+
+    if (IS_DEV_PROXY) {
+      planes.push({ control: DEV_API_BASE, upload: DEV_UPLOAD_BASE, label: 'dev-proxy' });
+      planes.push({ control: HELPER_API_BASE, upload: HELPER_UPLOAD_BASE, label: 'local-helper' });
+    }
 
     // De-dupe by control root
     const seen = new Set<string>();
