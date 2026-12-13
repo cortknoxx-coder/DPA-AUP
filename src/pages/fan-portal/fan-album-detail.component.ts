@@ -141,10 +141,8 @@ export class FanAlbumDetailComponent {
 
   /** Album cover URL from device (fallback for tracks without per-track art) */
   albumCoverUrl = computed(() => {
-    if (this.connectionService.connectionStatus() === 'wifi' && !this.wifi.isDevicePlaying()) {
-      const live = this.wifi.coverArtUrl('/art/cover.jpg');
-      if (live) return live;
-    }
+    const cached = this.wifi.coverDataUrl();
+    if (cached) return cached;
     const stored = this.albumMetadata()?.artworkUrl || '';
     if (isDurableArtworkUrl(stored) && !this.wifi.isLiveDeviceArtUrl(stored)) return stored;
     const libraryArt = this.connectedAlbum()?.artworkUrl || '';

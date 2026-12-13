@@ -1,5 +1,5 @@
 
-import { Component, DestroyRef, effect, inject, computed } from '@angular/core';
+import { Component, DestroyRef, effect, inject, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { DeviceConnectionService } from '../../services/device-connection.service';
 import { RouterLink, Router } from '@angular/router';
@@ -34,24 +34,30 @@ export class FanHomeComponent {
   );
   latestCapsule = computed(() => this.capsules()?.[0]);
   nowPlaying = computed(() => this.playerService.currentTrack());
-  heroArt = computed(() => this.coverArt(this.nowPlaying()?.coverUrl));
-  rowArt = computed(() => this.coverArt());
+  private coverFailed = signal(false);
+  heroArt = computed(() => this.visibleCover());
+  rowArt = computed(() => this.visibleCover());
   private destroyRef = inject(DestroyRef);
 
   private lastAccentArtKey = '';
 
-  /** Device file while idle. Saved studio art while playing, so the art endpoint stays closed. */
-  private coverArt(preferred?: string): string {
-    if (this.connectionService.deviceHttpAvailable() && !this.connectionService.wifi.isDevicePlaying()) {
-      const live = this.connectionService.wifi.coverArtUrl('/art/cover.jpg');
-      if (live) return live;
-    }
-    const stored = preferred || this.connectedAlbum()?.artworkUrl || '';
+  /** Cached device cover, then a saved image. Never a live /api/art URL. */
+  private visibleCover(): string {
+    if (this.coverFailed()) return this.defaultCover;
+    const cached = this.connectionService.wifi.coverDataUrl();
+    if (cached) return cached;
+    const stored = this.connectedAlbum()?.artworkUrl || '';
     if (isDurableArtworkUrl(stored) && !this.connectionService.wifi.isLiveDeviceArtUrl(stored)) return stored;
     return this.defaultCover;
   }
 
   constructor() {
+    effect(() => {
+      const http = this.connectionService.deviceHttpAvailable();
+      const playing = this.connectionService.wifi.isDevicePlaying();
+      if (!http || playing) return;
+      void this.connectionService.wifi.cacheCoverDataUrl();
+    });
     effect(() => {
       const art = this.heroArt();
       // Only re-tint when the art path changes — not on every cache-bust / status tick.
@@ -140,42 +146,7 @@ export class FanHomeComponent {
     return `${m}:${s.toString().padStart(2, '0')}`;
   }
 
-  handleAlbumArtworkError(event: Event, artworkUrl?: string) {
-    const playing = this.connectionService.wifi.isDevicePlaying();
-    const candidates = [
-      ...(playing ? [] : this.connectionService.wifi.coverArtCandidateUrls()),
-      this.connectionService.wifi.playbackSafeCoverUrl(artworkUrl),
-      this.defaultCover,
-    ].filter(Boolean);
-    this.advanceImageFallback(event, candidates);
-  }
-
-  private advanceImageFallback(event: Event, candidates: string[]) {
-    const target = event.target;
-    if (!(target instanceof HTMLImageElement)) return;
-    const playing = this.connectionService.wifi.isDevicePlaying();
-    const current = this.normalizeImageUrl(target.currentSrc || target.src);
-    const next = candidates.find((candidate) => {
-      if (this.normalizeImageUrl(candidate) === current) return false;
-      if (playing && this.connectionService.wifi.isLiveDeviceArtUrl(candidate)) return false;
-      return true;
-    });
-    if (next) {
-      target.src = next;
-    }
-  }
-
-  private normalizeImageUrl(url: string): string {
-    if (!url) return '';
-    if (url.startsWith('data:')) return url;
-    try {
-      const parsed = new URL(url, window.location.origin);
-      if (parsed.pathname.endsWith('/api/art')) {
-        return `${parsed.origin}${parsed.pathname}?path=${parsed.searchParams.get('path') ?? ''}`;
-      }
-      return `${parsed.origin}${parsed.pathname}`;
-    } catch {
-      return url;
-    }
+  handleAlbumArtworkError(_event: Event, _artworkUrl?: string) {
+    this.coverFailed.set(true);
   }
 }

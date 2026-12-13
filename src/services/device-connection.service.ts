@@ -809,13 +809,12 @@ export class DeviceConnectionService {
     const placeholderAlbum =
       /^dpa-test/i.test(status?.duid || '') || /^test album$/i.test(rawAlbum);
     const albumTitle = (!placeholderAlbum && rawAlbum) || creatorAlbum?.title || 'DPA Album';
-    const coverPath = await this.wifi.resolveAvailableCoverArtPath();
-    // Prefer an in-memory data URL so later playback never re-fetches /api/art.
-    const cachedCover = coverPath ? await this.wifi.cacheCoverDataUrl(coverPath) : this.wifi.preferredCoverArtUrl();
+    // One idle fetch. Never store a live /api/art URL — every <img> would
+    // open the SD card, and a failed one stays a blank box.
+    const cachedCover = this.wifi.isDevicePlaying() ? this.wifi.coverDataUrl() : await this.wifi.cacheCoverDataUrl();
+    const priorArt = existing?.albums?.[0]?.artworkUrl || '';
     const albumArt = cachedCover
-      || (coverPath ? this.wifi.coverArtUrl(coverPath) : '')
-      || existing?.albums?.[0]?.artworkUrl
-      || this.wifi.preferredCoverArtUrl();
+      || (priorArt.startsWith('data:') ? priorArt : '');
     this.deviceLibrary.set({
       albums: [
         {
@@ -867,26 +866,10 @@ export class DeviceConnectionService {
   }
 
   private async fetchDeviceCoverDataUrl(): Promise<string | undefined> {
-    const coverPath = await this.wifi.resolveAvailableCoverArtPath();
-    if (!coverPath) return undefined;
-    try {
-      const response = await fetch(this.wifi.coverArtUrl(coverPath), { cache: 'no-store' });
-      if (!response.ok) return undefined;
-      const blob = await response.blob();
-      if (blob.size < 2048) return undefined;
-      if (blob.type && !blob.type.startsWith('image/')) return undefined;
-      return await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('Cover art did not decode into a data URL.'));
-        };
-        reader.onerror = () => reject(reader.error || new Error('Cover art read failed.'));
-        reader.readAsDataURL(blob);
-      });
-    } catch {
-      return undefined;
-    }
+    const cached = this.wifi.coverDataUrl();
+    if (cached) return cached;
+    if (this.wifi.isDevicePlaying()) return undefined;
+    return (await this.wifi.cacheCoverDataUrl()) || undefined;
   }
 
   /**
@@ -982,13 +965,11 @@ export class DeviceConnectionService {
     }
     const syncKey = this.coverSyncKey(effectiveStatus);
     if (syncKey && syncKey === this.lastLedSyncKey) return;
-    const coverPath = await this.wifi.resolveAvailableCoverArtPath();
-    if (!coverPath) return;
+    const cached = this.wifi.coverDataUrl() || await this.wifi.cacheCoverDataUrl();
+    if (!cached) return;
 
-    const url = this.wifi.coverArtUrl(coverPath);
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
       img.onload = () => {
         const c = document.createElement('canvas');
         c.width = img.naturalWidth; c.height = img.naturalHeight;
@@ -998,7 +979,7 @@ export class DeviceConnectionService {
         resolve(c.toDataURL('image/jpeg', 0.8));
       };
       img.onerror = reject;
-      img.src = url;
+      img.src = cached;
     });
 
     // Extract dominant vibrant colors (same algo as album-metadata component)

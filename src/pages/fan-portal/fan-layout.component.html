@@ -73,7 +73,7 @@
           <div class="mt-2 space-y-0.5">
             @for (album of connectionService.fanLibrary()?.albums; track album.id) {
               <a [routerLink]="['/fan/app/album', album.id]" routerLinkActive="text-accent" class="flex items-center gap-2.5 px-3 py-1.5 text-sm rounded-md text-fg-muted hover:text-fg-default hover:bg-white/[0.03] transition-colors">
-                <img [src]="album.artworkUrl || defaultCover" class="h-5 w-5 rounded object-cover bg-elev shrink-0" (error)="handleAlbumArtworkError($event, album.artworkUrl)">
+                <img [src]="albumThumb(album.artworkUrl)" class="h-5 w-5 rounded object-cover bg-elev shrink-0" alt="">
                 <span class="truncate">{{ album.title }}</span>
               </a>
             }

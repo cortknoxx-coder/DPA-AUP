@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { DataService } from '../../services/data.service';
@@ -20,12 +20,21 @@ export class DashboardComponent {
   defaultCover = DEFAULT_COVER_DATA_URL;
   private coverMiss = signal<Record<string, true>>({});
 
-  /** Full cover for the card. The file on the connected DPA wins while idle.
-   *  Saved studio art is the fallback, and playback never opens the art file. */
+  constructor() {
+    effect(() => {
+      const http = this.connection.deviceHttpAvailable();
+      const playing = this.connection.wifi.isDevicePlaying();
+      if (!http || playing) return;
+      void this.connection.wifi.cacheCoverDataUrl();
+    });
+  }
+
+  /** Full cover. The cached device file while this album is on the DPA.
+   *  Never a live /api/art URL, so the card cannot sit on a broken image. */
   coverFor(album: Album): string {
-    if (!this.coverMiss()[album.albumId] && this.albumIsOnDevice(album)) {
-      const live = this.connection.wifi.coverArtUrl('/art/cover.jpg');
-      if (live) return live;
+    if (!this.coverMiss()[album.albumId] && this.albumMatchesDevice(album)) {
+      const cached = this.connection.wifi.coverDataUrl();
+      if (cached) return cached;
     }
     return this.savedCover(album);
   }
@@ -40,8 +49,8 @@ export class DashboardComponent {
     return url;
   }
 
-  private albumIsOnDevice(album: Album): boolean {
-    if (!this.connection.deviceHttpAvailable() || this.connection.wifi.isDevicePlaying()) return false;
+  private albumMatchesDevice(album: Album): boolean {
+    if (!this.connection.deviceHttpAvailable()) return false;
     const deviceTitle = (this.connection.wifi.lastStatus()?.album || '').trim();
     return !!deviceTitle && album.title.trim() === deviceTitle;
   }

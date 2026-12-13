@@ -1,5 +1,5 @@
 
-import { Component, inject, signal, computed } from '@angular/core';
+import { Component, effect, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterOutlet, RouterLink, RouterLinkActive, Router } from '@angular/router';
 import { PlayerService, PlayerTrack } from '../../services/player.service';
@@ -7,6 +7,7 @@ import { DeviceConnectionService } from '../../services/device-connection.servic
 import { CartService } from '../../services/cart.service';
 import { DeviceRuntimeBannerComponent } from '../../components/device-runtime-banner/device-runtime-banner.component';
 import { DEFAULT_COVER_DATA_URL } from '../../default-cover';
+import { isDurableArtworkUrl } from '../../services/device-content.utils';
 
 @Component({
   selector: 'app-fan-layout',
@@ -28,11 +29,27 @@ export class FanLayoutComponent {
   defaultCover = DEFAULT_COVER_DATA_URL;
   headerRuntime = this.connectionService.deviceRuntime;
 
+  albumThumb(artworkUrl?: string): string {
+    const cached = this.connectionService.wifi.coverDataUrl();
+    if (cached) return cached;
+    if (isDurableArtworkUrl(artworkUrl) && !this.connectionService.wifi.isLiveDeviceArtUrl(artworkUrl)) return artworkUrl!;
+    return this.defaultCover;
+  }
+
   sidebarOpen = signal(false);
   moreOpen = signal(false);
   playlistOverlayVisible = signal(false);
   cartOverlayVisible = signal(false);
   playerMoreOpen = signal(false);
+
+  constructor() {
+    effect(() => {
+      const http = this.connectionService.deviceHttpAvailable();
+      const playing = this.connectionService.wifi.isDevicePlaying();
+      if (!http || playing) return;
+      void this.connectionService.wifi.cacheCoverDataUrl();
+    });
+  }
 
   // Battery percentage from device WiFi or BLE status (-1 = unknown)
   batteryPercent = computed(() => {
@@ -112,9 +129,11 @@ export class FanLayoutComponent {
   }
 
   playerCoverUrl(coverUrl?: string | null): string {
-    return this.connectionService.wifi.playbackSafeCoverUrl(coverUrl)
-      || this.connectionService.wifi.preferredCoverArtUrl()
-      || this.defaultCover;
+    const cached = this.connectionService.wifi.coverDataUrl();
+    if (cached) return cached;
+    const safe = this.connectionService.wifi.playbackSafeCoverUrl(coverUrl);
+    if (safe && !this.connectionService.wifi.isLiveDeviceArtUrl(safe)) return safe;
+    return this.defaultCover;
   }
 
   handleAlbumArtworkError(event: Event, artworkUrl?: string) {

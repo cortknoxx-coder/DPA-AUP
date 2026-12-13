@@ -49,6 +49,18 @@ const STATUS_STALE_FALLBACK_MS = 12000;
 const STATUS_UPLOAD_FALLBACK_MS = 15000;
 const MAIN_CONTROL_PLANE_BACKOFF_MS = 15000;
 
+function imageMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 32) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+  if (
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) return 'image/webp';
+  return null;
+}
+
 export interface WifiNetwork {
   ssid: string;
   rssi: number;
@@ -101,6 +113,9 @@ export class DeviceWifiService {
   private lastKnownGoodCoverPath: string | null = null;
   /** In-memory cover data URL so Fan UI never re-hits /api/art mid-play (SD pops). */
   private lastCoverDataUrl: string | null = null;
+  /** In-memory cover for <img>. One idle fetch, then no more SD art reads. */
+  coverDataUrl = signal('');
+  private coverFetch: Promise<string | null> | null = null;
   /** Locked after a successful probe so WiFi keeps using the plane that worked. */
   private activeControlBase: string | null = null;
   private activeUploadBase: string | null = null;
@@ -421,35 +436,64 @@ export class DeviceWifiService {
   async cacheCoverDataUrl(path?: string): Promise<string | null> {
     if (this.isDevicePlaying()) return this.lastCoverDataUrl;
     if (this.lastCoverDataUrl) return this.lastCoverDataUrl;
-    const coverPath = path
-      || this.lastKnownGoodCoverPath
-      || (await this.resolveAvailableCoverArtPath())
-      || '/art/cover.jpg';
+    if (this.coverFetch) return this.coverFetch;
+    this.coverFetch = this.loadCoverDataUrl(path).finally(() => {
+      this.coverFetch = null;
+    });
+    return this.coverFetch;
+  }
+
+  /**
+   * One idle read of the cover file. Status already works on the direct device
+   * IP, so try that first. A same-origin proxy is only the second try.
+   * Do not call this while audio is playing.
+   */
+  private async loadCoverDataUrl(path?: string): Promise<string | null> {
+    const paths = path ? [path] : ['/art/cover.jpg', '/art/cover.png'];
+    const roots = this.coverFetchRoots();
+    for (const coverPath of paths) {
+      for (const root of roots) {
+        if (this.isDevicePlaying()) return this.lastCoverDataUrl;
+        const dataUrl = await this.fetchCoverBytes(root, coverPath);
+        if (!dataUrl) continue;
+        this.lastCoverDataUrl = dataUrl;
+        this.lastKnownGoodCoverPath = coverPath;
+        this.coverDataUrl.set(dataUrl);
+        return dataUrl;
+      }
+    }
+    return this.lastCoverDataUrl;
+  }
+
+  private coverFetchRoots(): string[] {
+    const roots: string[] = [];
+    const direct = (this.baseUrl || '').replace(/\/$/, '');
+    const display = this.artworkDisplayRoot().replace(/\/$/, '');
+    if (direct) roots.push(direct);
+    if (display && display !== direct) roots.push(display);
+    return roots;
+  }
+
+  private async fetchCoverBytes(root: string, coverPath: string): Promise<string | null> {
+    const liveUrl = `${root}/api/art?path=${encodeURIComponent(coverPath)}&rev=${encodeURIComponent(this.assetCacheKey(coverPath))}`;
     try {
-      // Always fetch the live device path here (idle only) — do not go through
-      // coverArtUrl()'s play-safe empty return.
-      const liveUrl = `${this.artworkDisplayRoot()}/api/art?path=${encodeURIComponent(coverPath)}&rev=${encodeURIComponent(this.assetCacheKey(coverPath))}`;
       const response = await fetch(liveUrl, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(12000),
       });
-      if (!response.ok) return this.lastCoverDataUrl;
-      const blob = await response.blob();
-      if (blob.size < 2048) return this.lastCoverDataUrl;
-      if (blob.type && !blob.type.startsWith('image/')) return this.lastCoverDataUrl;
-      const dataUrl = await new Promise<string | null>((resolve) => {
+      if (!response.ok) return null;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const mime = imageMime(bytes);
+      if (!mime) return null;
+      const blob = new Blob([bytes], { type: mime });
+      return await new Promise<string | null>((resolve) => {
         const reader = new FileReader();
         reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
         reader.onerror = () => resolve(null);
         reader.readAsDataURL(blob);
       });
-      if (dataUrl) {
-        this.lastCoverDataUrl = dataUrl;
-        this.lastKnownGoodCoverPath = coverPath;
-      }
-      return this.lastCoverDataUrl;
     } catch {
-      return this.lastCoverDataUrl;
+      return null;
     }
   }
 
@@ -1465,6 +1509,9 @@ export class DeviceWifiService {
     this.statusRequest = null;
     this.preferredStatusPlane = 'main';
     this.uploadStatusFallbackUntil = 0;
+    this.lastCoverDataUrl = null;
+    this.coverDataUrl.set('');
+    this.coverFetch = null;
   }
 
   clearTransientCaches(options?: { content?: boolean; artwork?: boolean }) {
@@ -1477,6 +1524,8 @@ export class DeviceWifiService {
     if (options?.artwork) {
       this.artRevision.update((value) => value + 1);
       this.coverPathCache = null;
+      this.lastCoverDataUrl = null;
+      this.coverDataUrl.set('');
     }
   }
 
