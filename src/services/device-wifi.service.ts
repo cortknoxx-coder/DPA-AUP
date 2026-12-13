@@ -350,7 +350,11 @@ export class DeviceWifiService {
 
   /** Public URL for device-hosted artwork (cache-busted). */
   coverArtUrl(path: string = '/art/cover.jpg'): string {
-    return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${this.assetCacheKey(path)}`;
+    // Freeze cache-bust token while playing so <img src> does not thrash/flash.
+    const rev = this.isDevicePlaying()
+      ? (this.lastKnownGoodCoverPath || path || 'cover')
+      : this.assetCacheKey(path);
+    return `${this.baseUrl}/api/art?path=${encodeURIComponent(path)}&rev=${encodeURIComponent(rev)}`;
   }
 
   /** Stable cover URL for UI — prefers last known good path, never blank mid-play. */
@@ -1381,6 +1385,14 @@ export class DeviceWifiService {
 
   private syncStatusSignals(status: FirmwareStatus) {
     const normalizedStatus = this.normalizeFirmwareStatus(status);
+    const prev = this.lastStatus();
+    // Avoid Fan Portal flash: do not publish a new status object when nothing
+    // user-visible changed (every poll was rebuilding the whole reactive tree).
+    if (prev && this.statusVisuallyEqual(prev, normalizedStatus)) {
+      this.lastStatusAt = Date.now();
+      this.isConnected.set(true);
+      return;
+    }
     this.lastStatus.set(normalizedStatus);
     this.isConnected.set(true);
     this.lastStatusAt = Date.now();
@@ -1393,6 +1405,21 @@ export class DeviceWifiService {
       this.staConnected.set(false);
       this.staIp.set('');
     }
+  }
+
+  private statusVisuallyEqual(a: FirmwareStatus, b: FirmwareStatus): boolean {
+    return a.player?.playing === b.player?.playing
+      && (a.player?.trackId || '') === (b.player?.trackId || '')
+      && (a.player?.trackTitle || '') === (b.player?.trackTitle || '')
+      && Math.floor((a.player?.posMs || 0) / 1000) === Math.floor((b.player?.posMs || 0) / 1000)
+      && (a.audio?.volume ?? -1) === (b.audio?.volume ?? -1)
+      && (a.coverBytes ?? 0) === (b.coverBytes ?? 0)
+      && (a.duid || '') === (b.duid || '')
+      && (a.album || '') === (b.album || '')
+      && (a.artist || '') === (b.artist || '')
+      && (a.bootState || '') === (b.bootState || '')
+      && (a.uploadState || '') === (b.uploadState || '')
+      && (a.storage?.trackCount ?? -1) === (b.storage?.trackCount ?? -1);
   }
 
   private normalizeFirmwareStatus(status: FirmwareStatus): FirmwareStatus {

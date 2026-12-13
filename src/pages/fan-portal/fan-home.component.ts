@@ -36,15 +36,36 @@ export class FanHomeComponent {
   heroArt = computed(() => this.nowPlaying()?.coverUrl || this.connectedAlbum()?.artworkUrl || this.defaultCover);
   private destroyRef = inject(DestroyRef);
 
+  private lastAccentArtKey = '';
+
   constructor() {
     effect(() => {
-      const album = this.connectedAlbum();
       const art = this.heroArt();
-      if (art) void applyAlbumAccent(art);
-      else resetAlbumAccent();
-      void album;
+      // Only re-tint when the art path changes — not on every cache-bust / status tick.
+      const key = this.artPathKey(art);
+      if (!key) {
+        if (this.lastAccentArtKey) {
+          this.lastAccentArtKey = '';
+          resetAlbumAccent();
+        }
+        return;
+      }
+      if (key === this.lastAccentArtKey) return;
+      this.lastAccentArtKey = key;
+      void applyAlbumAccent(art);
     });
     this.destroyRef.onDestroy(() => resetAlbumAccent());
+  }
+
+  private artPathKey(url: string | undefined): string {
+    if (!url) return '';
+    if (url.startsWith('data:')) return 'data';
+    try {
+      const parsed = new URL(url, window.location.origin);
+      return `${parsed.pathname}?path=${parsed.searchParams.get('path') ?? ''}`;
+    } catch {
+      return url.split('?')[0] || url;
+    }
   }
 
   openConnectionOptions() {

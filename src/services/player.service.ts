@@ -104,32 +104,31 @@ export class PlayerService {
 
       const remotePlaying = status.player?.playing === true;
       if (Date.now() >= this.playbackHoldUntil) {
-        this.isPlaying.set(remotePlaying);
-      } else if (remotePlaying) {
+        if (this.isPlaying() !== remotePlaying) this.isPlaying.set(remotePlaying);
+      } else if (remotePlaying && !this.isPlaying()) {
         this.isPlaying.set(true);
       }
-      // Don't yank the scrubber backward on a stale status packet mid-hold.
-      if (Date.now() >= this.playbackHoldUntil || remotePlaying) {
+
+      // Prefer local timer while playing — only hard-sync if we drifted >2s.
+      if (Date.now() >= this.playbackHoldUntil) {
         const remoteSec = Math.floor((status.player?.posMs ?? 0) / 1000);
-        if (remoteSec >= this.currentTime() || !this.isPlaying()) {
-          this.currentTime.set(remoteSec);
+        if (!this.isPlaying() || Math.abs(remoteSec - this.currentTime()) > 2) {
+          if (this.currentTime() !== remoteSec) this.currentTime.set(remoteSec);
         }
       }
       this.applyRemoteVolume(status.audio?.volume);
       const duration = this.effectiveDuration();
       if (duration > 0) {
-        this.progress.set((this.currentTime() / duration) * 100);
+        const nextProgress = Math.min(100, (this.currentTime() / duration) * 100);
+        if (Math.abs(nextProgress - this.progress()) > 0.5) this.progress.set(nextProgress);
       }
 
-      // Keep title/path fresh if device moved to another track.
+      // Only re-adopt when the device actually changed tracks.
       if (remotePlaying && this.currentTrack()) {
-        const fwTitle = status.player?.trackTitle || '';
         const fwPath = status.player?.trackId || '';
         const cur = this.currentTrack()!;
         if (fwPath && cur.blobId && fwPath !== cur.blobId) {
           this.adoptDeviceNowPlaying(status);
-        } else if (fwTitle && fwTitle !== cur.title) {
-          this.currentTrack.set({ ...cur, title: fwTitle, blobId: fwPath || cur.blobId });
         }
       }
     });
@@ -161,15 +160,28 @@ export class PlayerService {
       || DEFAULT_COVER_DATA_URL;
     const durationSec = match?.durationSec
       || Math.max(1, Math.round((status.player?.durationMs || 0) / 1000));
+    const nextId = match?.id || path || 'device-now-playing';
+    const nextTitle = match?.title || title;
+    const nextBlob = path || match?.blobId || '';
+    const cur = this.currentTrack();
+
+    // Same track already shown — do not replace the object (prevents UI flash).
+    if (cur && (cur.blobId === nextBlob || cur.id === nextId) && cur.title === nextTitle) {
+      if (status.player?.playing === true && !this.isPlaying()) {
+        this.isPlaying.set(true);
+        this.startTimer();
+      }
+      return;
+    }
 
     this.currentTrack.set({
-      id: match?.id || path || 'device-now-playing',
-      title: match?.title || title,
-      artist: (status.artist || '').trim() || 'Artist',
-      album: (status.album || '').trim() || albumMeta?.title || 'Album',
+      id: nextId,
+      title: nextTitle,
+      artist: (status.artist || '').trim() || cur?.artist || 'Artist',
+      album: (status.album || '').trim() || albumMeta?.title || cur?.album || 'Album',
       duration: durationSec,
-      coverUrl: cover,
-      blobId: path || match?.blobId || '',
+      coverUrl: cur?.coverUrl || cover,
+      blobId: nextBlob,
     });
 
     if (lib?.tracks?.length && this.queue().length === 0) {

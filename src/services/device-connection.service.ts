@@ -1180,13 +1180,23 @@ export class DeviceConnectionService {
   }
 
   private updateDeviceInfoFromStatus(status: FirmwareStatus) {
-    this.deviceInfo.set({
+    const next = {
       serial: status.duid,
       model: status.name,
       firmwareVersion: status.ver,
-      capabilities: ['audio', 'portal', 'mesh'],
+      capabilities: ['audio', 'portal', 'mesh'] as string[],
       pubkeyB64: '',
-    });
+    };
+    const prev = this.deviceInfo();
+    if (
+      prev
+      && prev.serial === next.serial
+      && prev.model === next.model
+      && prev.firmwareVersion === next.firmwareVersion
+    ) {
+      return;
+    }
+    this.deviceInfo.set(next);
   }
 
   private startWifiStatusPolling() {
