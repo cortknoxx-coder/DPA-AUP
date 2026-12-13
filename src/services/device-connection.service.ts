@@ -683,7 +683,10 @@ export class DeviceConnectionService {
     // Use device-reported metadata when available, fall back to DataService
     const status = this.wifi.lastStatus();
     const creatorAlbum = this.dataService.albums()?.[0];
-    const albumTitle = status?.album || creatorAlbum?.title || 'DPA Album';
+    const rawAlbum = (status?.album || '').trim();
+    const placeholderAlbum =
+      /^dpa-test/i.test(status?.duid || '') || /^test album$/i.test(rawAlbum);
+    const albumTitle = (!placeholderAlbum && rawAlbum) || creatorAlbum?.title || 'DPA Album';
     const coverPath = await this.wifi.resolveAvailableCoverArtPath();
     const albumArt = coverPath ? this.wifi.coverArtUrl(coverPath) : '';
     this.deviceLibrary.set({
@@ -785,9 +788,19 @@ export class DeviceConnectionService {
       const hasCompleteTrackList = tracks.length > 0 && (expectedTrackCount <= 1 || tracks.length >= expectedTrackCount);
       const shouldReplaceTracks = hasCompleteTrackList || expectedTrackCount === 0;
 
+      // Never let placeholder / mock device identity overwrite creator-authored album fields.
+      // (Cloud UI tests historically answered as DPA-TEST + "Test Album".)
+      const deviceTitle = (status.album || '').trim();
+      const deviceArtist = (status.artist || '').trim();
+      const looksLikePlaceholder =
+        /^dpa-test/i.test(status.duid || '') ||
+        /^test album$/i.test(deviceTitle) ||
+        /^test artist$/i.test(deviceArtist) ||
+        /^test track$/i.test(status.player?.trackTitle || '');
+
       this.dataService.syncAlbumFromDevice(firstAlbum.albumId, {
-        artistName: status.artist || undefined,
-        title: status.album || undefined,
+        artistName: looksLikePlaceholder ? undefined : (deviceArtist || undefined),
+        title: looksLikePlaceholder ? undefined : (deviceTitle || undefined),
         artworkUrl: coverDataUrl,
         ...(shouldReplaceTracks ? {
           tracks: tracks.map(t => ({
