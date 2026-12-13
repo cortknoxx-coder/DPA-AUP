@@ -93,6 +93,41 @@ export class DeviceConnectionService {
   // --- Device-Sourced State ---
   deviceInfo = signal<DpaDeviceInfo | null>(null);
   deviceLibrary = signal<LibraryIndex | null>(null);
+  /**
+   * What the fan portal should list. Live device library first.
+   * If that fetch was skipped or came back empty, use tracks already
+   * synced onto the studio album (`device://` filenames).
+   */
+  fanLibrary = computed<LibraryIndex | null>(() => {
+    const live = this.deviceLibrary();
+    if (live?.tracks?.length) return live;
+    const album = this.dataService.albums()?.find((entry) =>
+      entry.tracks?.some((track) => String(track.trackId || '').startsWith('device://'))
+    );
+    if (!album) return live;
+    const tracks = album.tracks
+      .filter((track) => String(track.trackId || '').startsWith('device://'))
+      .map((track, index) => ({
+        id: track.trackId,
+        albumId: album.albumId,
+        title: track.title,
+        durationSec: track.durationSec,
+        trackNo: track.trackIndex + 1 || index + 1,
+        codec: 'audio/wav',
+        blobId: String(track.trackId).replace(/^device:\/\//, ''),
+      }));
+    if (!tracks.length) return live;
+    return {
+      albums: live?.albums?.length
+        ? live.albums
+        : [{
+            id: this.deviceInfo()?.serial || album.albumId,
+            title: album.title,
+            artworkUrl: album.artworkUrl,
+          }],
+      tracks,
+    };
+  });
   deviceCapsules = signal<DeviceCapsuleRecord[]>([]);
   deviceRuntime = computed<DeviceRuntimeStatus | null>(() => {
     // WiFi soft-AP and USB helper both publish firmware status through DeviceWifiService.
@@ -1246,7 +1281,9 @@ export class DeviceConnectionService {
     const status = this.wifi.lastStatus();
     // Bible: throttle background work during playback — soft-AP HTTP still
     // steals cycles from I2S even when /api/status itself avoids SD opens.
-    if (this.wifi.isDevicePlaying(status) || status?.player?.playing) return 60000;
+    // Use the quiet window only. A stale player.playing bit must not keep
+    // the fan song list from loading after the track has stopped.
+    if (this.wifi.isDevicePlaying()) return 60000;
     if (this.isUploadBusy(status)) return 1500;
     if (status?.mcu?.lowMemory) return 8000;
     return 4000;

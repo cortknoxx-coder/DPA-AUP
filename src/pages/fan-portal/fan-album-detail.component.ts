@@ -1,5 +1,5 @@
 
-import { Component, inject, computed, signal, effect, input } from '@angular/core';
+import { Component, inject, computed, signal, effect, input, untracked } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { DataService } from '../../services/data.service';
 import { PlayerService, PlayerTrack } from '../../services/player.service';
@@ -156,7 +156,9 @@ export class FanAlbumDetailComponent {
     // (those used to flip isLoading and cause the page to blink).
     effect(() => {
       const albumId = this.id();
-      void this.loadManifest(albumId, { showSkeleton: true });
+      // loadManifest reads live device signals. Leave those untracked so a
+      // status tick cannot restart the load and pin the page on the skeleton.
+      untracked(() => void this.loadManifest(albumId, { showSkeleton: true }));
     }, { allowSignalWrites: true });
 
     // Soft live refresh when device HTTP is available; keep current UI on screen.
@@ -170,8 +172,10 @@ export class FanAlbumDetailComponent {
       const key = `${albumId}:http`;
       if (key === this.lastSoftWifiRefreshKey) return;
       this.lastSoftWifiRefreshKey = key;
-      void this.loadManifest(albumId, { showSkeleton: false });
-      void this.refreshFavoritesFromDevice();
+      untracked(() => {
+        void this.loadManifest(albumId, { showSkeleton: false });
+        void this.refreshFavoritesFromDevice();
+      });
     }, { allowSignalWrites: true });
 
     effect(() => {
@@ -304,11 +308,10 @@ export class FanAlbumDetailComponent {
     const album = this.albumMetadata();
     const previous = this.manifest();
 
-    // While playing, getDeviceTracks() returns [] on purpose (SD quiet). Keep the
-    // already-loaded track list so the album page does not flash to "0 tracks".
-    let tracks = this.wifi.isDevicePlaying() ? [] : await this.wifi.getDeviceTracks();
+    // While playing, getDeviceTracks() returns the last list and does not open SD.
+    let tracks = await this.wifi.getDeviceTracks();
     if (!tracks.length) {
-      const libTracks = this.connectionService.deviceLibrary()?.tracks || [];
+      const libTracks = this.connectionService.fanLibrary()?.tracks || [];
       if (libTracks.length) {
         tracks = libTracks.map((t, i) => ({
           index: Math.max(0, (t.trackNo || i + 1) - 1),

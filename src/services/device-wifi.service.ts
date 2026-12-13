@@ -267,10 +267,17 @@ export class DeviceWifiService {
   /** Optimistic play window so UI/firmware guards engage before the next status poll. */
   private playbackQuietUntil = 0;
 
-  /** True when firmware reports active playback — avoid SD/upload-plane chatter. */
+  /**
+   * True only during the quiet window. The optimistic `player.playing` bit
+   * used to stay true forever (polls are skipped while it is set), so the
+   * fan portal never loaded songs after the first play.
+   * A status object that is not the cached one can still count — that is a
+   * fetch that has not armed the window yet.
+   */
   isDevicePlaying(status: FirmwareStatus | null = this.lastStatus()): boolean {
     if (Date.now() < this.playbackQuietUntil) return true;
-    return status?.player?.playing === true;
+    if (status && status !== this.lastStatus() && status.player?.playing === true) return true;
+    return false;
   }
 
   /** Mark playback active immediately so /api/art and library probes stay off the SD bus. */
@@ -907,10 +914,13 @@ export class DeviceWifiService {
     } catch { return null; }
   }
 
+  /** Last successful on-device track list. Shown while playback keeps SD quiet. */
+  private lastDeviceTracks: DeviceTrack[] = [];
+
   async getDeviceTracks(): Promise<DeviceTrack[]> {
     // /api/audio/tracks walks the SD directory — never during playback.
-    if (this.isDevicePlaying()) return [];
-    const expectedTrackCount = Math.max(0, Number(this.lastStatus()?.storage?.trackCount || 0));
+    // Return the songs we already have so the fan portal does not go blank.
+    if (this.isDevicePlaying()) return this.lastDeviceTracks;
     const uploadRoot = this.uploadBaseUrl();
     const roots = Array.from(new Set(
       this.mainControlPlaneDown()
@@ -918,50 +928,43 @@ export class DeviceWifiService {
         : [this.baseUrl, uploadRoot]
     ));
     for (const root of roots) {
-      try {
-        const tracksUrl = `${root}/api/audio/tracks`;
-        const init: RequestInit = {
-          cache: 'no-store',
-        };
-        if (!this.isCrossOriginRequest(tracksUrl)) {
-          init.headers = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
-        }
-        const response = await fetch(tracksUrl, init);
-        if (response.ok) {
-          if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-          const data = await response.json();
-          const tracks = data.tracks ?? [];
-          if (tracks.length > 0 && (expectedTrackCount <= 1 || tracks.length >= expectedTrackCount)) {
-            return tracks.map((t: any, i: number) => this.mapTrackResponse(t, i));
-          }
-        }
-      } catch {
-        if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
-        // Try the next authoritative track source.
+      const fromTracks = await this.readTrackList(root, '/api/audio/tracks', 'tracks');
+      if (fromTracks.length > 0) {
+        this.lastDeviceTracks = fromTracks;
+        return fromTracks;
       }
-      try {
-        const wavsUrl = `${root}/api/audio/wavs`;
-        const init: RequestInit = {
-          cache: 'no-store',
-        };
-        if (!this.isCrossOriginRequest(wavsUrl)) {
-          init.headers = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
-        }
-        const response = await fetch(wavsUrl, init);
-        if (response.ok) {
-          if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
-          const data = await response.json();
-          const wavs = data.wavs ?? [];
-          if (wavs.length > 0 && (expectedTrackCount <= 1 || wavs.length >= expectedTrackCount)) {
-            return wavs.map((w: any, i: number) => this.mapTrackResponse({ ...w, format: 'wav', codec: 'wav' }, i));
-          }
-        }
-      } catch {
-        if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
-        // Keep walking the candidate roots.
+      const fromWavs = await this.readTrackList(root, '/api/audio/wavs', 'wavs');
+      if (fromWavs.length > 0) {
+        this.lastDeviceTracks = fromWavs;
+        return fromWavs;
       }
     }
-    return [];
+    return this.lastDeviceTracks;
+  }
+
+  private async readTrackList(root: string, path: '/api/audio/tracks' | '/api/audio/wavs', key: 'tracks' | 'wavs'): Promise<DeviceTrack[]> {
+    try {
+      const url = `${root}${path}`;
+      const init: RequestInit = { cache: 'no-store' };
+      if (!this.isCrossOriginRequest(url)) {
+        init.headers = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
+      }
+      const response = await fetch(url, init);
+      if (!response.ok) return [];
+      if (root === this.baseUrl) this.mainControlPlaneUnavailableUntil = 0;
+      const data = await response.json();
+      const rows = Array.isArray(data?.[key]) ? data[key] : [];
+      // A shorter list than storage.trackCount is still the song list.
+      // Rejecting it (one file failed to open, or the count was ahead)
+      // made the fan portal show zero tracks.
+      return rows.map((row: any, i: number) => this.mapTrackResponse(
+        key === 'wavs' ? { ...row, format: row?.format || 'wav', codec: row?.codec || 'wav' } : row,
+        i,
+      ));
+    } catch {
+      if (root === this.baseUrl) this.noteMainControlPlaneUnavailable();
+      return [];
+    }
   }
 
   private mapTrackResponse(track: any, i: number): DeviceTrack {
@@ -1521,9 +1524,13 @@ export class DeviceWifiService {
 
   private syncStatusSignals(status: FirmwareStatus) {
     const normalizedStatus = this.normalizeFirmwareStatus(status);
-    // Keep SD-quiet latched while firmware says playing (Bible: throttle work during playback).
+    // Hold SD-quiet for the rest of this song, then allow one status check.
+    // A fixed latch that never expired hid the fan track list after play.
     if (normalizedStatus.player?.playing === true) {
-      this.playbackQuietUntil = Math.max(this.playbackQuietUntil, Date.now() + 15000);
+      const duration = Number(normalizedStatus.player.durationMs || 0);
+      const pos = Number(normalizedStatus.player.posMs || 0);
+      const remain = duration > pos + 500 ? duration - pos + 6000 : 120000;
+      this.playbackQuietUntil = Math.max(this.playbackQuietUntil, Date.now() + remain);
     } else if (Date.now() >= this.playbackQuietUntil) {
       this.playbackQuietUntil = 0;
     }

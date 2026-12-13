@@ -22,7 +22,7 @@ export class FanHomeComponent {
   private router = inject(Router);
   defaultCover = DEFAULT_COVER_DATA_URL;
   allCapsules = this.dataService.getAllCapsules();
-  library = computed(() => this.connectionService.deviceLibrary());
+  library = computed(() => this.connectionService.fanLibrary());
   connectedAlbum = computed(() => this.connectionService.connectedAlbum());
   capsules = computed(() =>
     mergeCapsuleFeeds(this.allCapsules(), this.connectionService.deviceCapsules(), {

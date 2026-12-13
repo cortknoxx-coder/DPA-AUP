@@ -96,24 +96,6 @@
         </div>
       </div>
 
-      <!-- Ingest summary panel (demoted below primary nav) -->
-      @if (ingestSummary(); as ingest) {
-        <div class="surface p-5">
-          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <div class="eyebrow">Private Ingest Summary</div>
-              <p class="mt-2 text-sm text-fg-muted max-w-prose">This album may also include operator-side private drops. Only safe status is shown here.</p>
-            </div>
-            <span class="chip chip-info">{{ ingest.verifiedFiles }} verified</span>
-          </div>
-          <div class="mt-4 grid gap-3 sm:grid-cols-3">
-            <div class="surface-strong px-4 py-3"><div class="stat-label">Total Files</div><div class="text-lg font-semibold text-fg-strong mt-1.5 font-mono">{{ ingest.totalFiles }}</div></div>
-            <div class="surface-strong px-4 py-3"><div class="stat-label">Active Sessions</div><div class="text-lg font-semibold text-fg-strong mt-1.5 font-mono">{{ ingest.activeSessions }}</div></div>
-            <div class="surface-strong px-4 py-3"><div class="stat-label">Last Upload</div><div class="text-sm font-semibold text-fg-strong mt-1.5">{{ ingest.lastUploadedAt ? (ingest.lastUploadedAt | date:'medium') : 'None yet' }}</div></div>
-          </div>
-        </div>
-      }
-
       @if (activeSection() === 'overview') {
         <section id="overview" class="anim-fade">
           <app-compiled-album-view
@@ -215,6 +197,24 @@
           </div>
         </div>
       </section>
+      }
+
+      <!-- Ingest stays below the song list so Tracks opens on the music. -->
+      @if (ingestSummary(); as ingest) {
+        <div class="surface p-5">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div class="eyebrow">Private Ingest Summary</div>
+              <p class="mt-2 text-sm text-fg-muted max-w-prose">This album may also include operator-side private drops. Only safe status is shown here.</p>
+            </div>
+            <span class="chip chip-info">{{ ingest.verifiedFiles }} verified</span>
+          </div>
+          <div class="mt-4 grid gap-3 sm:grid-cols-3">
+            <div class="surface-strong px-4 py-3"><div class="stat-label">Total Files</div><div class="text-lg font-semibold text-fg-strong mt-1.5 font-mono">{{ ingest.totalFiles }}</div></div>
+            <div class="surface-strong px-4 py-3"><div class="stat-label">Active Sessions</div><div class="text-lg font-semibold text-fg-strong mt-1.5 font-mono">{{ ingest.activeSessions }}</div></div>
+            <div class="surface-strong px-4 py-3"><div class="stat-label">Last Upload</div><div class="text-sm font-semibold text-fg-strong mt-1.5">{{ ingest.lastUploadedAt ? (ingest.lastUploadedAt | date:'medium') : 'None yet' }}</div></div>
+          </div>
+        </div>
       }
 
       <!-- Booklet -->
